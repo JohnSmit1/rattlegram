@@ -2,6 +2,8 @@
   <a href="https://github.com/JohnSmit1/rattlegram/releases/latest"><img src="img/cover.webp" width="100%" alt="Rattlegram: a pixel snake in a winter hat crawls through the name while it snows"></a>
 </p>
 
+<h1 align="center">Rattlegram — a Telegram client for Windows 11</h1>
+
 <p align="center">
   <b>A Telegram client for Windows 11 where everything is alive.</b><br>
   Light, quick, with a sound and a light of its own. No Electron: the installer is 7 MB.
@@ -12,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">Русский</a> · English · <a href="https://github.com/JohnSmit1/rattlegram/releases">What's new</a>
+  <a href="https://johnsmit1.github.io/rattlegram/en/">The page where the snake lives</a> · <a href="README.md">Русский</a> · English · <a href="https://github.com/JohnSmit1/rattlegram/releases">What's new</a>
 </p>
 
 > The interface is in Russian for now. Chats, of course, are in whatever language you write in.
@@ -23,7 +25,7 @@
 
 **Pixels are matter.** Words fly out of the field and land in the chat, a deleted message falls to pieces, a photo comes together from large squares. Snow falls behind the chat and lies down on the messages. All of it is drawn only while somebody looks, and one switch turns it off.
 
-**You hear who writes.** Everybody has a sound of their own: the client makes a melody out of their Telegram number. There is nothing to set up.
+**You hear who writes.** Everybody has a sound of their own: the client makes a melody out of their Telegram number. There is nothing to set up. [Hear what you sound like](https://johnsmit1.github.io/rattlegram/en/#sound).
 
 **Scheduled posts without the pain.** Your usual times are on the left, the day with what already waits is on the right. Rest on a time and the post takes its place there; one click and it is scheduled.
 
