@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/JohnSmit1/rattlegram-releases/releases/latest"><img src="img/cover.webp" width="100%" alt="Rattlegram: пиксельная змейка в новогоднем колпаке ползёт сквозь название под снегом"></a>
+  <a href="https://github.com/JohnSmit1/rattlegram/releases/latest"><img src="img/cover.webp" width="100%" alt="Rattlegram: пиксельная змейка в новогоднем колпаке ползёт сквозь название под снегом"></a>
 </p>
 
 <p align="center">
@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JohnSmit1/rattlegram-releases/releases/latest/download/Rattlegram-setup.exe"><img src="img/download.png" height="64" alt="Скачать для Windows 11"></a>
+  <a href="https://github.com/JohnSmit1/rattlegram/releases/latest/download/Rattlegram-setup.exe"><img src="img/download.png" height="64" alt="Скачать для Windows 11"></a>
 </p>
 
 <p align="center">
-  Русский · <a href="README.en.md">English</a> · <a href="https://github.com/JohnSmit1/rattlegram-releases/releases">Что нового</a>
+  Русский · <a href="README.en.md">English</a> · <a href="https://github.com/JohnSmit1/rattlegram/releases">Что нового</a>
 </p>
 
 <p align="center"><img src="img/show.webp" width="100%" alt="Сообщение вылетает из поля ввода и ложится в чат, а удалённое рассыпается на пиксели"></p>
@@ -61,7 +61,7 @@
 
 ## Установка
 
-1. **[Скачайте установщик](https://github.com/JohnSmit1/rattlegram-releases/releases/latest/download/Rattlegram-setup.exe)** и запустите. Права администратора не нужны.
+1. **[Скачайте установщик](https://github.com/JohnSmit1/rattlegram/releases/latest/download/Rattlegram-setup.exe)** и запустите. Права администратора не нужны.
 2. Windows может сказать, что не знает эту программу: у неё пока нет платной подписи Microsoft. Нажмите «Подробнее», затем «Выполнить в любом случае».
 3. Отсканируйте QR-код телефоном: **Telegram → Настройки → Устройства → Подключить устройство**. Можно войти и по номеру.
 
@@ -81,7 +81,7 @@
 
 Видеозвонков и групповых звонков, покупок за звёзды и подарков, интерфейса на других языках. Проект молодой: первая версия вышла в декабре 2026 года, и ошибки ещё встречаются.
 
-Нашли ошибку или чего-то не хватает? [Напишите](https://github.com/JohnSmit1/rattlegram-releases/issues/new/choose). Не прикладывайте номера телефонов, коды входа и переписку.
+Нашли ошибку или чего-то не хватает? [Напишите](https://github.com/JohnSmit1/rattlegram/issues/new/choose). Не прикладывайте номера телефонов, коды входа и переписку.
 
 ## Откуда название
 

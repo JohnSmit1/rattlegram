@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/JohnSmit1/rattlegram-releases/releases/latest"><img src="img/cover.webp" width="100%" alt="Rattlegram: a pixel snake in a winter hat crawls through the name while it snows"></a>
+  <a href="https://github.com/JohnSmit1/rattlegram/releases/latest"><img src="img/cover.webp" width="100%" alt="Rattlegram: a pixel snake in a winter hat crawls through the name while it snows"></a>
 </p>
 
 <p align="center">
@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JohnSmit1/rattlegram-releases/releases/latest/download/Rattlegram-setup.exe"><img src="img/download-en.png" height="64" alt="Download for Windows 11"></a>
+  <a href="https://github.com/JohnSmit1/rattlegram/releases/latest/download/Rattlegram-setup.exe"><img src="img/download-en.png" height="64" alt="Download for Windows 11"></a>
 </p>
 
 <p align="center">
-  <a href="README.md">Русский</a> · English · <a href="https://github.com/JohnSmit1/rattlegram-releases/releases">What's new</a>
+  <a href="README.md">Русский</a> · English · <a href="https://github.com/JohnSmit1/rattlegram/releases">What's new</a>
 </p>
 
 > The interface is in Russian for now. Chats, of course, are in whatever language you write in.
@@ -63,7 +63,7 @@
 
 ## Installing
 
-1. **[Download the installer](https://github.com/JohnSmit1/rattlegram-releases/releases/latest/download/Rattlegram-setup.exe)** and run it. It asks for no administrator's rights.
+1. **[Download the installer](https://github.com/JohnSmit1/rattlegram/releases/latest/download/Rattlegram-setup.exe)** and run it. It asks for no administrator's rights.
 2. Windows may say that it doesn't know the program, since it has no paid signature yet. Choose “More info”, then “Run anyway”.
 3. Scan the QR code with your phone: **Telegram → Settings → Devices → Link Desktop Device**. Signing in by number works too.
 
@@ -83,7 +83,7 @@ The client finds new versions by itself and installs them when you press the but
 
 Video calls and group calls, buying with Stars and gifts, an interface in other languages. The project is young: the first version came out in December 2026, and there are still bugs.
 
-Found one, or missing something? [Tell us](https://github.com/JohnSmit1/rattlegram-releases/issues/new/choose). Please leave out phone numbers, sign-in codes and private messages.
+Found one, or missing something? [Tell us](https://github.com/JohnSmit1/rattlegram/issues/new/choose). Please leave out phone numbers, sign-in codes and private messages.
 
 ## Why the name
 
