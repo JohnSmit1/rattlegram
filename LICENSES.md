@@ -81,6 +81,8 @@ Rattlegram holds these open libraries. Thanks to everybody who wrote them.
 | [windows-threading 0.2.1](https://github.com/microsoft/windows-rs) | MIT OR Apache-2.0 |
 | [zerocopy 0.8.66](https://github.com/google/zerocopy) | BSD-2-Clause OR Apache-2.0 OR MIT |
 
+The changed sources of `symphonia-codec-aac` (MPL-2.0) are given to whoever asks for them.
+
 WebView2's loader inside the program is © Microsoft Corporation, under a BSD licence of three clauses:
 
 ```text
@@ -112,8 +114,6 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
-
-The changed sources of `symphonia-codec-aac` (MPL-2.0) are given to whoever asks for them.
 
 <details>
 <summary>adler2 2.0.1, fastrand 2.5.0, lazy_static 1.5.1, once_cell 1.21.4, pin-project-lite 0.2.19, rustc-hash 2.1.5, serde 1.0.230, serde_core 1.0.230, thiserror 2.0.24</summary>

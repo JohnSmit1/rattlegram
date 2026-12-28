@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A Telegram client for Windows 11 where everything is alive.</b><br>
-  Light, quick, with a sound and a light of its own. No Electron: the installer is 7 MB.
+  Light, quick, with a sound and a light of its own. No Electron: the installer is 8 MB.
 </p>
 
 <p align="center">
@@ -54,6 +54,7 @@
 - Reactions, stickers, custom and Premium emoji, GIFs, message effects
 - Voice and round video messages, transcription, media that disappears
 - Stories: watching and posting
+- Videos in HEVC, VP9, MKV, MOV and WebM without codecs from Microsoft Store
 - An editor of photos and videos before they go, and lighter versions of heavy videos
 - Posts with headings, tables, formulas and code
 - Polls, checklists, translation, mistakes in a text mended
