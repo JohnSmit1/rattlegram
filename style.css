@@ -1,0 +1,65 @@
+:root {
+  --ground: #1f1e1c; --card: #282724; --line: #3a3834; --text: #f5f4ee; --soft: #b9b5aa; --clay: #d97757; --ink: #1d100b;
+  --body: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { background: var(--ground); scroll-behavior: smooth; }
+body { margin: 0; color: var(--text); font: 400 20px/1.55 var(--body); overflow-x: hidden; }
+/* The world of the snake lies under everything, and stays where it is while the page goes over it. */
+#world { position: fixed; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; z-index: 0; }
+header, main, footer { position: relative; z-index: 1; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--clay); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+a:hover { color: #fff; text-decoration-thickness: 3px; }
+:focus-visible { outline: 3px solid var(--clay); outline-offset: 4px; }
+.skip { position: absolute; left: -999px; } .skip:focus { left: 16px; top: 16px; z-index: 5; background: var(--card); padding: 8px 16px; }
+
+header { display: flex; justify-content: flex-end; gap: 28px; padding: 24px 32px; font-size: 17px; }
+.hero { min-height: calc(100svh - 74px); display: grid; align-content: start; justify-items: center; text-align: center; padding: 0 24px 72px; }
+/* Room for the name, which the snake's world draws. The heading's words stay for those who can't see it. */
+#name { width: 100%; height: clamp(120px, 34svh, 340px); }
+h1 { margin: 0; font-size: clamp(30px, 4.2vw, 52px); line-height: 1.14; font-weight: 600; letter-spacing: -.015em; max-width: 19em; text-wrap: balance; }
+.lead { margin: 20px 0 0; max-width: 34em; color: var(--soft); text-wrap: pretty; }
+
+/* A plate of pixels: its corners are steps, as everything here is made of squares. */
+.press { --s: 6px; display: inline-flex; align-items: center; gap: 14px; border: 0; cursor: pointer; font: 600 21px/1 var(--body); text-decoration: none;
+  color: var(--ink); background: var(--clay); padding: 21px 30px 23px; box-shadow: inset 0 calc(var(--s) * -1) 0 #b0543a;
+  clip-path: polygon(0 calc(var(--s)*2), var(--s) calc(var(--s)*2), var(--s) var(--s), calc(var(--s)*2) var(--s), calc(var(--s)*2) 0, calc(100% - var(--s)*2) 0, calc(100% - var(--s)*2) var(--s), calc(100% - var(--s)) var(--s), calc(100% - var(--s)) calc(var(--s)*2), 100% calc(var(--s)*2), 100% calc(100% - var(--s)*2), calc(100% - var(--s)) calc(100% - var(--s)*2), calc(100% - var(--s)) calc(100% - var(--s)), calc(100% - var(--s)*2) calc(100% - var(--s)), calc(100% - var(--s)*2) 100%, calc(var(--s)*2) 100%, calc(var(--s)*2) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - var(--s)*2), 0 calc(100% - var(--s)*2)); }
+.press:hover { background: #e58a6b; color: var(--ink); } .press:active { box-shadow: none; padding: 24px 30px 20px; }
+.press.calm { background: #44423d; color: var(--text); box-shadow: inset 0 calc(var(--s) * -1) 0 #34322e; } .press.calm:hover { background: #514e48; }
+.press svg { width: 21px; height: 24px; }
+.get { margin-top: 34px; display: grid; justify-items: center; gap: 16px; }
+.small { font-size: 17px; color: var(--soft); margin: 0; }
+.hint { align-self: end; margin-top: 56px; }
+
+main > section { max-width: 1080px; margin: 0 auto 40px; padding: 48px clamp(22px, 5vw, 64px) 52px; background: var(--card); border-radius: 28px; }
+main > section.bare { background: none; padding: 0 clamp(16px, 3vw, 24px); }
+h2 { margin: 0 0 14px; font-size: clamp(28px, 3.1vw, 40px); line-height: 1.18; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+h3 { margin: 34px 0 4px; font-size: 22px; font-weight: 600; }
+p { margin: 0 0 16px; max-width: 38em; text-wrap: pretty; } section .soft { color: var(--soft); }
+video, section img { display: block; width: 100%; height: auto; border-radius: 20px; background: #1a1917; }
+.two { display: grid; grid-template-columns: 1fr 1.25fr; gap: 28px 52px; align-items: center; } .two.turned { grid-template-columns: 1.25fr 1fr; }
+.list { display: grid; grid-template-columns: 1fr 1fr; gap: 0 52px; }
+@media (max-width: 860px) { .two, .two.turned, .list { grid-template-columns: 1fr; } .two.turned > :first-child { order: 2; } header { padding: 20px 22px; } }
+
+/* How one sounds. */
+.tune { margin-top: 26px; display: grid; gap: 22px; }
+.tune form { display: flex; flex-wrap: wrap; gap: 14px; }
+.tune input { flex: 1 1 260px; min-width: 0; font: 500 21px/1.2 var(--body); color: var(--text); background: #1c1b19; border: 2px solid var(--line); border-radius: 14px; padding: 17px 20px; }
+.tune input:focus { outline: none; border-color: var(--clay); } .tune input::placeholder { color: #8f8b81; }
+#score { width: 100%; height: 176px; image-rendering: pixelated; background: #1c1b19; border-radius: 20px; }
+.told { min-height: 3.1em; display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between; } .told p { margin: 0; }
+.link { font: inherit; color: inherit; background: none; border: 0; padding: 6px 0; cursor: pointer; text-decoration: underline; text-decoration-color: var(--clay); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+
+ol { counter-reset: step; list-style: none; padding: 0; margin: 22px 0; display: grid; gap: 18px; }
+ol li { counter-increment: step; padding-left: 58px; position: relative; max-width: 40em; }
+ol li::before { content: counter(step); position: absolute; left: 0; top: -1px; width: 34px; height: 34px; display: grid; place-items: center; font: 600 17px/1 var(--mono); background: #3a3834; }
+details { border-top: 1px solid var(--line); } details:last-of-type { border-bottom: 1px solid var(--line); }
+summary { cursor: pointer; padding: 18px 40px 18px 0; font-weight: 600; position: relative; list-style: none; } summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; position: absolute; right: 6px; top: 27px; width: 14px; height: 14px; background: linear-gradient(var(--soft), var(--soft)) center/14px 4px no-repeat, linear-gradient(var(--soft), var(--soft)) center/4px 14px no-repeat; }
+details[open] summary::after { background: linear-gradient(var(--soft), var(--soft)) center/14px 4px no-repeat; }
+details p { padding-bottom: 6px; color: var(--soft); }
+footer { max-width: 1080px; margin: 0 auto; padding: 24px clamp(22px, 5vw, 64px) 72px; font-size: 17px; color: var(--soft); }
+footer p { max-width: 46em; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
