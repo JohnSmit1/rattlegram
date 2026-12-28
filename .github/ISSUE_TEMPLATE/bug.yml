@@ -1,0 +1,29 @@
+name: Ошибка / Bug
+description: Что-то работает не так / Something is wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Эта страница видна всем. Не прикладывайте номера телефонов, коды входа, чужую переписку и ссылки-приглашения.
+        This page is public. Leave out phone numbers, sign-in codes, other people's messages and invite links.
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло / What happened
+      description: Что вы сделали, чего ждали и что вышло. Скриншот помогает. / What you did, what you expected and what came.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия Rattlegram / Version
+      description: «Настройки → О программе»
+      placeholder: "0.19.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows и видеокарта / Windows and graphics card
+      placeholder: "Windows 11 25H2, RTX 3060"
