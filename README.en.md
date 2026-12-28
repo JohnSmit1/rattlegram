@@ -93,4 +93,8 @@ The logic is written in Rattle, Anthropic's new language, which verifies program
 
 <br>
 
+Rattlegram is made by [Oblepiha Lab](https://oblepihalab.ru/?utm_source=rattlegram&utm_medium=referral&utm_campaign=github), a studio that makes services, apps and games. [See our other projects](https://oblepihalab.ru/projects?utm_source=rattlegram&utm_medium=referral&utm_campaign=github).
+
+<br>
+
 <sub>Rattlegram is an unofficial client. It uses the Telegram API but isn't affiliated with Telegram, which neither makes nor supports it. Installers live here, and the source code isn't public for now. Licences of the open libraries inside are in <a href="LICENSES.md">LICENSES.md</a>. The account in the pictures is made up.</sub>

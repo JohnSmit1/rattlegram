@@ -91,4 +91,8 @@
 
 <br>
 
+Rattlegram сделала студия [Oblepiha Lab](https://oblepihalab.ru/?utm_source=rattlegram&utm_medium=referral&utm_campaign=github): сервисы, приложения и игры. [Другие наши проекты](https://oblepihalab.ru/projects?utm_source=rattlegram&utm_medium=referral&utm_campaign=github).
+
+<br>
+
 <sub>Rattlegram — неофициальный клиент. Он использует Telegram API, но не связан с Telegram, и Telegram его не выпускает и не поддерживает. Здесь лежат установщики, исходный код пока закрыт. Лицензии использованных открытых библиотек — в файле <a href="LICENSES.md">LICENSES.md</a>. На картинках выдуманный аккаунт.</sub>
