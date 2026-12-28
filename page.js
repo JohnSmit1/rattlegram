@@ -1,8 +1,9 @@
-// The world of the page: the client's own snake, snow and sounds (site/alive), under everything that is written here.
+// The world of the first screen: the client's own snake, snow and sounds (site/alive), under what is written there.
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const world = document.getElementById('world'), pen = world.getContext('2d'), score = document.getElementById('score');
 const T = JSON.parse(document.getElementById('words').textContent);
-let alive, cell = 8, shown = 0, last = 0, isAsleep = false, audio, volume;
+const hero = document.querySelector('.hero');
+let alive, cell = 8, shown = 0, time = 9000, isAsleep = false, isSeen = true, audio, volume;
 
 async function wake() {
   const answer = await fetch(new URL('alive.wasm', import.meta.url));
@@ -18,7 +19,7 @@ async function wake() {
 }
 
 function settle() {
-  const w = innerWidth, h = innerHeight;
+  const w = document.documentElement.clientWidth, h = Math.round(hero.getBoundingClientRect().bottom + scrollY);
   cell = w < 720 ? 5 : 8;
   alive.settle(w, h, cell);
   world.width = alive.columns(); world.height = alive.rows();
@@ -26,17 +27,15 @@ function settle() {
   tell();
 }
 
-// What snow lies on. The snake goes around the words of the first screen, and behind the cards.
+// The name, which snow lies on, and the words, which the snake goes around.
 function tell() {
   alive.clear();
-  const place = document.getElementById('name').getBoundingClientRect();
-  if (place.bottom > -80) {
-    const unit = Math.max(1, Math.floor(Math.min(place.width / 59, place.height * .62 / 8) / cell));
-    alive.write_name(place.left + (place.width - 59 * unit * cell) / 2, place.top + (place.height - 8 * unit * cell) * .55, unit);
-  }
+  const place = document.getElementById('name').getBoundingClientRect(), top = place.top + scrollY;
+  const unit = Math.max(1, Math.floor(Math.min(place.width / 59, place.height * .62 / 8) / cell));
+  alive.write_name(place.left + (place.width - 59 * unit * cell) / 2, top + (place.height - 8 * unit * cell) * .55, unit);
   for (const one of document.querySelectorAll('[data-ledge]')) {
     const at = one.getBoundingClientRect();
-    if (at.bottom > 0 && at.top < innerHeight) alive.ledge(at.left, at.top, at.width, at.height, one.dataset.ledge === 'wall' ? 1 : 0);
+    alive.ledge(at.left, at.top + scrollY, at.width, at.height, 1);
   }
 }
 
@@ -47,10 +46,11 @@ function paint() {
 
 function frame(now) {
   requestAnimationFrame(frame);
-  // Large pixels go step by step, as in the client; asleep, it costs nothing.
-  if (now - shown < 40 || document.hidden) return;
+  // Large pixels go step by step, as in the client. Asleep or out of sight it costs nothing, and makes no sound.
+  if (now - shown < 40 || document.hidden || !isSeen) return;
+  time += Math.min(now - shown, 90);
   shown = now;
-  const news = alive.step(9000 + now);
+  const news = alive.step(time);
   if (news & 1) play(0);
   if (news & 2) play(1);
   if (news & 4 && isAsleep) return;
@@ -73,30 +73,36 @@ function ring(count, loud = 1) {
 }
 const play = kind => ring(alive.sound_of(kind, new Date().getHours(), Math.random() * 1e6), .8);
 
-addEventListener('pointermove', event => { if (alive && event.pointerType === 'mouse') { alive.pointer(event.clientX, event.clientY, 1); isAsleep = false; } }, { passive: true });
+addEventListener('pointermove', event => {
+  if (!alive || event.pointerType !== 'mouse') return;
+  const isHere = event.pageY < world.height * cell;
+  alive.pointer(event.pageX, event.pageY, isHere ? 1 : 0);
+  if (isHere) isAsleep = false;
+}, { passive: true });
 document.documentElement.addEventListener('pointerleave', () => alive?.pointer(0, 0, 0));
+addEventListener('scroll', () => alive?.pointer(0, 0, 0), { passive: true });
 addEventListener('click', event => {
-  if (!alive || event.target.closest('a, button, input, summary, section, header, footer')) return;
-  listen(); alive.feed(event.clientX, event.clientY); isAsleep = false;
+  if (!alive || event.pageY > world.height * cell || event.target.closest('a, button, input, summary, section, header')) return;
+  listen(); alive.feed(event.pageX, event.pageY); isAsleep = false;
 });
-let resting;
-addEventListener('scroll', () => { if (!alive) return; cancelAnimationFrame(resting); resting = requestAnimationFrame(() => { tell(); isAsleep = false; if (still) paint(); }); }, { passive: true });
 addEventListener('resize', () => { if (alive) { settle(); if (still) paint(); } });
+new IntersectionObserver(all => isSeen = all[0].isIntersecting).observe(world);
 document.querySelectorAll('[data-startle]').forEach(one => one.addEventListener('pointerenter', () => alive?.startle()));
 
-// How one sounds. A number is what the client goes by. Of a name a number is made, the same each time.
+// How one sounds. The client goes by the number alone: of a person as it is, of a group and a channel as their IDs are
+// written, -123 and -100123. Of a name a number is made, the same each time, which is nobody's in the client.
 function person(text) {
-  const digits = text.replace(/[\s+]/g, '');
-  if (/^\d{4,15}$/.test(digits)) return +digits;
+  const plain = text.replace(/[\s ]/g, ''), found = plain.match(/^(-100|-)?(\d{5,15})$/);
+  if (found) return { isReal: true, id: BigInt(found[2]) | BigInt({ '-100': 2, '-': 1 }[found[1]] ?? 0) << 60n };
   let sum = 0xcbf29ce484222325n;
   for (const byte of new TextEncoder().encode(text.trim().replace(/^@/, '').toLowerCase())) sum = BigInt.asUintN(64, (sum ^ BigInt(byte)) * 0x100000001b3n);
-  return Number(sum % 9000000000n) + 1000000;
+  return { isReal: false, id: sum % 9000000000n + 1000000n };
 }
 let light;
 function perform(text, isHeard) {
-  const who = person(text), count = alive.tune_of(who), notes = [...new Int32Array(alive.memory.buffer, alive.notes(), alive.note_count() * 2)];
-  const player = T.players[alive.player_of(who)];
-  document.getElementById('player').textContent = T.sounds.replace('{who}', text.trim()).replace('{player}', player);
+  const { id, isReal } = person(text), count = alive.tune_of(id), notes = [...new Int32Array(alive.memory.buffer, alive.notes(), alive.note_count() * 2)];
+  const player = T.players[alive.player_of(id)];
+  document.getElementById('player').textContent = T.sounds.replace('{who}', text.trim()).replace('{player}', player) + ' ' + (isReal ? T.real : T.unreal);
   document.getElementById('share').hidden = false;
   const seconds = isHeard ? ring(count, 1) : 0, pairs = notes.reduce((all, one, i) => (i % 2 ? all[all.length - 1].push(one) : all.push([one]), all), []);
   const began = performance.now(), end = pairs[pairs.length - 1][1] + 70;
