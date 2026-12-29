@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A Telegram client for Windows 11 where everything is alive.</b><br>
-  Light, quick, with a sound and a light of its own. No Electron: the installer is 8 MB.
+  Light, quick, with a sound and a light of its own. No Electron: the installer is 9 MB.
 </p>
 
 <p align="center">
@@ -16,8 +16,6 @@
 <p align="center">
   <a href="https://johnsmit1.github.io/rattlegram/en/">The page where the snake lives</a> · <a href="README.md">Русский</a> · English · <a href="https://github.com/JohnSmit1/rattlegram/releases">What's new</a>
 </p>
-
-> The interface is in Russian for now. Chats, of course, are in whatever language you write in.
 
 <p align="center"><img src="img/show.webp" width="100%" alt="A message flies out of the field and lands in the chat, and a deleted one breaks into pixels"></p>
 
@@ -59,7 +57,9 @@
 - Posts with headings, tables, formulas and code
 - Polls, checklists, translation, mistakes in a text mended
 - Managing channels and groups, statistics, invitations
-- A passcode, proxies, export of a chat
+- A passcode, proxies, export of a chat, of a topic and of the whole account
+- Themes for private chats, and a calendar that shows each day by its picture
+- The interface in English and Russian
 - A dark and a light theme, and one in the colours of the usual Telegram
 
 </details>
