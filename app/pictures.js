@@ -1,0 +1,225 @@
+// The pictures that the core names by numbers: photos and faces, moving stickers, and the frames of films.
+
+import { css } from "./text.js"
+
+/// Moving stickers are drawn so often, and no longer than this at once, so that a scroll stays smooth.
+const FRAMES_A_SECOND = 30
+const MOST_AT_ONCE_MS = 7
+/// Pictures much larger than what they are shown at are made smaller once.
+const WORTH = 1.4
+
+const isPacked = (bytes) => bytes[0] === 0x1f && bytes[1] === 0x8b
+const isWebm = (bytes) => bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
+const isMp4 = (bytes) => bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+
+function newCanvas(width, height) {
+  const canvas = document.createElement("canvas")
+  canvas.width = width
+  canvas.height = height
+  return canvas
+}
+
+export class Pictures {
+  /// `ready` is told each number whose picture has come or can't be shown.
+  constructor(engine, ready) {
+    this.engine = engine
+    this.ready = ready
+    this.all = new Map()
+    this.orders = new Map()
+    this.last = 0
+    /// What was drawn since the last tick, which is all that has to move.
+    this.seen = new Set()
+    this.isStill = false
+  }
+
+  /// A picture that is here, as the painter needs it.
+  of(id) {
+    if (!id) return null
+    const picture = this.all.get(id)
+    if (!picture) return null
+    if (picture.moves) this.seen.add(picture)
+    return picture.sw ? picture : null
+  }
+
+  /// The shape of a picture in one colour.
+  tinted(id, color, w, h) {
+    const picture = this.of(id)
+    if (!picture || w <= 0 || h <= 0) return null
+    const key = `${color} ${w} ${h} ${picture.frame ?? 0}`
+    if (picture.tint?.key !== key) {
+      const canvas = picture.tint?.canvas ?? newCanvas(w, h)
+      if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h]
+      const to = canvas.getContext("2d")
+      to.globalCompositeOperation = "copy"
+      to.drawImage(picture.source, 0, 0, w, h)
+      to.globalCompositeOperation = "source-in"
+      to.fillStyle = css(color)
+      to.fillRect(0, 0, w, h)
+      picture.tint = { key, canvas }
+    }
+    return picture.tint.canvas
+  }
+
+  #keep(id, picture) {
+    this.#drop(this.all.get(id))
+    picture.key = ++this.last
+    this.all.set(id, picture)
+  }
+
+  #drop(picture) {
+    if (!picture) return
+    picture.close?.()
+    if (picture.source instanceof ImageBitmap) picture.source.close()
+    if (picture.drawing) this.engine.words.drawing_close(picture.drawing)
+    if (picture.film) {
+      picture.film.pause()
+      picture.film.removeAttribute("src")
+      picture.film.load()
+      URL.revokeObjectURL(picture.address)
+    }
+  }
+
+  /// An encoded picture that is to fill a size.
+  open(id, width, height, bytes) {
+    const isStill = width >>> 31 !== 0, isOnce = (width >>> 30 & 1) !== 0
+    width &= 0x3fffffff
+    if (isPacked(bytes)) return this.#openDrawing(id, width, height, bytes, isStill, isOnce)
+    if (isWebm(bytes) || isMp4(bytes)) return this.#openFilm(id, bytes, isWebm(bytes) ? "video/webm" : "video/mp4", isStill, isOnce)
+    this.openBlob(id, width, height, new Blob([bytes]))
+  }
+
+  async openBlob(id, width, height, blob) {
+    const order = ++this.last
+    this.orders.set(id, order)
+    let bitmap = null
+    try {
+      bitmap = await createImageBitmap(blob)
+      const times = Math.max(width / bitmap.width, height / bitmap.height)
+      if (times * WORTH < 1 && globalThis.OffscreenCanvas) {
+        const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * times)), Math.max(1, Math.round(bitmap.height * times)))
+        const to = canvas.getContext("2d")
+        to.imageSmoothingQuality = "high"
+        to.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+        bitmap.close()
+        bitmap = canvas.transferToImageBitmap()
+      }
+    } catch {
+      bitmap?.close()
+      bitmap = null
+    }
+    // It may have been let go of, or ordered anew.
+    if (this.orders.get(id) !== order) return bitmap?.close()
+    this.orders.delete(id)
+    if (bitmap) this.#keep(id, { source: bitmap, sw: bitmap.width, sh: bitmap.height })
+    this.ready(id, bitmap !== null)
+  }
+
+  #openDrawing(id, width, height, bytes, isStill, isOnce) {
+    const { engine } = this
+    const drawing = engine.words.drawing_open(engine.give(bytes))
+    if (!drawing) return this.ready(id, false)
+    const [frames, rate] = new Float32Array(engine.last().buffer.slice(0, 8))
+    // Fine lines need every pixel, but a large sticker needn't have three for each point of a phone.
+    const times = Math.min(1, 420 / Math.max(width, height))
+    const canvas = newCanvas(Math.max(1, Math.round(width * times)), Math.max(1, Math.round(height * times)))
+    const picture = {
+      source: canvas, sw: canvas.width, sh: canvas.height, drawing, frames, rate, frame: -1, passed: 0, pace: 1000, isOnce,
+      moves: !isStill && frames > 1, context: canvas.getContext("2d"),
+    }
+    this.#keep(id, picture)
+    this.#drawFrame(picture, 0)
+    this.ready(id, true)
+  }
+
+  #drawFrame(picture, frame) {
+    const { engine } = this
+    const at = engine.words.drawing_draw(picture.drawing, frame, picture.sw, picture.sh)
+    picture.frame = frame
+    const length = engine.words.answer_length()
+    if (!length) return
+    const pixels = new Uint8ClampedArray(engine.words.memory.buffer, at, length)
+    picture.context.putImageData(new ImageData(pixels.slice(), picture.sw, picture.sh), 0, 0)
+  }
+
+  #openFilm(id, bytes, type, isStill, isOnce) {
+    const film = document.createElement("video")
+    film.muted = film.playsInline = true
+    film.loop = !isOnce
+    film.preload = "auto"
+    const address = URL.createObjectURL(new Blob([bytes], { type }))
+    const picture = { source: film, sw: 0, sh: 0, film, address, moves: !isStill, pace: 1000 }
+    this.#keep(id, picture)
+    film.addEventListener("loadeddata", () => {
+      if (this.all.get(id) !== picture) return
+      picture.sw = film.videoWidth
+      picture.sh = film.videoHeight
+      this.ready(id, true)
+    }, { once: true })
+    film.addEventListener("error", () => this.all.get(id) === picture && this.ready(id, false), { once: true })
+    film.src = address
+    film.load()
+  }
+
+  /// The frames of a player of films.js are shown as that picture.
+  show(id, source, sw, sh) {
+    const old = this.all.get(id)
+    if (old?.source === source) {
+      old.sw = sw
+      old.sh = sh
+      return
+    }
+    this.#keep(id, { source, sw, sh })
+  }
+
+  pace(id, pace, isRestarted) {
+    const picture = this.all.get(id)
+    if (!picture) return
+    picture.pace = pace
+    if (picture.film) {
+      if (isRestarted) picture.film.currentTime = 0
+      if (pace) picture.film.playbackRate = pace / 1000
+    }
+    if (isRestarted) picture.passed = 0
+  }
+
+  forget(id) {
+    this.orders.delete(id)
+    this.#drop(this.all.get(id))
+    this.all.delete(id)
+  }
+
+  /// Moves on what was seen last. Tells whether anything of it looks different now.
+  tick(nowMs) {
+    const passed = Math.min(nowMs - (this.ticked ?? nowMs), 100)
+    this.ticked = nowMs
+    let hasChanged = false
+    const until = performance.now() + MOST_AT_ONCE_MS
+    for (const picture of this.all.values()) {
+      if (picture.film && !this.seen.has(picture) && !picture.film.paused) picture.film.pause()
+    }
+    for (const picture of this.seen) {
+      const isHeld = this.isStill || picture.pace === 0
+      if (picture.film) {
+        if (isHeld) picture.film.pause()
+        else if (picture.film.paused && !picture.film.ended) picture.film.play().catch(() => {})
+        hasChanged ||= !isHeld
+        continue
+      }
+      if (isHeld) continue
+      picture.passed += (passed * picture.pace) / 1000
+      const step = Math.max(1, Math.round(picture.rate / FRAMES_A_SECOND))
+      let frame = Math.floor((picture.passed * picture.rate) / 1000 / step) * step
+      if (picture.isOnce) frame = Math.min(frame, picture.frames - 1)
+      else frame %= picture.frames
+      if (frame === picture.frame || performance.now() > until) continue
+      this.#drawFrame(picture, frame)
+      hasChanged = true
+    }
+    return hasChanged
+  }
+
+  /// Whether anything that was seen last wants to be moved on.
+  get isMoving() {
+    return !this.isStill && this.seen.size > 0
+  }
+}

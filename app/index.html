@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Rattlegram</title>
+<!-- The page holds the sign-in, so nothing of others runs in it, and it speaks to nobody but Telegram. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://*.web.telegram.org; img-src 'self' blob: https://web.telegram.org; media-src blob:; font-src 'self'; style-src 'unsafe-inline'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#191816">
+<meta name="robots" content="noindex">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Rattlegram">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #191816; }
+  body { position: fixed; inset: 0; box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #screen { display: block; visibility: hidden; outline: none; }
+  .is-here #screen { visibility: visible; }
+  #wait { position: fixed; inset: 0; margin: auto; height: 3em; text-align: center; color: #8d8a80; font: 17px/1.5 system-ui, sans-serif; padding: 0 24px; }
+  .is-here #wait { display: none; }
+  /* The keyboard of a phone needs a field of the page's own. 16 pixels, or an iPhone would zoom in on it. */
+  #field { position: fixed; left: 0; top: 0; width: 1px; height: 1em; padding: 0; border: 0; margin: 0; opacity: 0; font-size: 16px; resize: none; pointer-events: none; outline: none; caret-color: transparent; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<p id="wait">Загружаю Rattlegram…</p>
+<script src="settings.js"></script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

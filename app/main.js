@@ -1,0 +1,463 @@
+// The client in a browser. The core decides everything; this carries out what it says, as host/ does on Windows.
+
+import { Engine } from "./engine.js"
+import { Files } from "./files.js"
+import { Films } from "./films.js"
+import { Hand } from "./hand.js"
+import { Net, Pretend } from "./net.js"
+import { Painter } from "./paint.js"
+import { Pictures } from "./pictures.js"
+import { Sound } from "./sound.js"
+import { Store } from "./store.js"
+import { Texts } from "./text.js"
+import { Batch, Reader, Writer, command, event } from "./wire.js"
+
+const FLAG_TEST = 1, FLAG_DARK = 2, FLAG_SERVER = 4, FLAG_STILL = 8, FLAG_ASKS = 32, FLAG_RUSSIAN = 64, FLAG_PAGE = 128, FLAG_FINGERS = 256
+const AWAY_HIDDEN = 4
+/// The narrowest that the client is drawn for, in points.
+const LEAST_WIDTH = 380
+
+const wanted = new URLSearchParams(location.search)
+const settings = globalThis.RATTLEGRAM ?? {}
+const isDemo = Boolean(settings.demo) || wanted.has("demo")
+
+const canvas = document.getElementById("screen")
+const batch = new Batch()
+const texts = new Texts(() => {
+  isDirty = true
+  draw()
+})
+let engine, store, net, pictures, painter, sound, films, files, hand
+
+let frame = null, ground = null
+let isMoving = false, isDirty = false, isKicked = false, isStepping = false, isDrawing = false, isStarted = false
+let wakeTimer = 0
+const counts = { steps: 0, frames: 0, stepMs: 0, drawMs: 0, worstMs: 0 }
+
+/// The core takes what has happened and says what to do, until nothing is left to tell it.
+function step() {
+  if (isStepping || !engine || !isStarted) return
+  isStepping = true
+  const start = performance.now()
+  try {
+    do {
+      obey(engine.step(batch.take(Date.now())))
+      counts.steps += 1
+    } while (batch.count)
+  } finally {
+    isStepping = false
+    isKicked = false
+  }
+  counts.stepMs += performance.now() - start
+  if (isDirty || isMoving) draw()
+}
+
+/// Something has come that the core needn't hear of within this very moment.
+function kick() {
+  if (isKicked) return
+  isKicked = true
+  queueMicrotask(step)
+}
+
+/// What a hand does. Moves go with the next picture, and the rest at once.
+function say(canWait) {
+  if (canWait) draw()
+  else step()
+}
+
+function draw() {
+  if (isDrawing) return
+  isDrawing = true
+  requestAnimationFrame(show)
+}
+
+function show(now) {
+  isDrawing = false
+  const isFlying = hand.tick(now)
+  if (isMoving || isFlying || batch.count) step()
+  const hasChanged = pictures.tick(now)
+  if ((isDirty || hasChanged) && frame) {
+    const start = performance.now()
+    isDirty = false
+    pictures.seen.clear()
+    painter.draw(frame, ground)
+    const took = performance.now() - start
+    counts.frames += 1
+    counts.drawMs += took
+    counts.worstMs = Math.max(counts.worstMs, took)
+  }
+  if ((isMoving || hand.fling || pictures.isMoving) && !document.hidden) draw()
+}
+
+function obey(commands) {
+  const all = new Reader(commands)
+  let sizes = null
+  while (!all.isDone) {
+    const length = all.u32()
+    const kind = commands[all.at]
+    const body = commands.subarray(all.at + 1, all.at + 1 + length)
+    all.at += 1 + length
+    if (kind === command.MEASURE) texts.measure(body, (sizes ??= new Writer(1 << 12)))
+    else obeyOne(kind, new Reader(body))
+  }
+  if (sizes) batch.event(event.MEASURED, (out) => out.raw(sizes.taken()))
+}
+
+const orders = {
+  [command.CONNECT]: (r) => net.connect(r.u32()),
+  [command.SEND]: (r) => net.send(r.u32(), r.rest()),
+  [command.DISCONNECT]: (r) => net.disconnect(r.u32()),
+  [command.LOG]: (r) => console.info(r.restText()),
+  [command.WAKE]: (r) => {
+    clearTimeout(wakeTimer)
+    const at = r.size()
+    if (at) wakeTimer = setTimeout(step, Math.min(Math.max(at - Date.now(), 0), 0x7fffffff))
+  },
+  [command.SAVE]: (r) => store?.keepSecret("session", r.rest().slice()),
+  [command.CHOICES]: (r) => store?.keepPlain("choices", r.rest().slice()),
+  [command.FORGET_TEXTS]: (r) => texts.forget(r.rest()),
+  [command.FRAME]: (r) => {
+    isMoving = r.u32() !== 0
+    // A copy that lies as numbers have to.
+    frame = new Uint32Array(r.rest().slice().buffer)
+    ground = null
+    isDirty = true
+  },
+  [command.GROUND]: (r) => {
+    ground = new Uint32Array(r.rest().slice().buffer)
+    isDirty = true
+    draw()
+  },
+  [command.PICTURE]: (r) => pictures.open(r.u32(), r.u32(), r.u32(), r.rest().slice()),
+  [command.PICTURE_OF]: (r) => {
+    const [id, width, height] = [r.u32(), r.u32(), r.u32()]
+    const blob = files.blob(r.u64(), true)
+    if (blob) pictures.openBlob(id, width & 0x3fffffff, height, blob)
+    else batch.numbers(event.PICTURE, id, 0)
+  },
+  [command.FORGET_PICTURE]: (r) => pictures.forget(r.u32()),
+  [command.PICTURE_PACE]: (r) => pictures.pace(r.u32(), r.u32(), r.u32() !== 0),
+  [command.CURSOR]: (r) => {
+    canvas.style.cursor = ["default", "pointer", "text", "none", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move"][r.u32()] ?? "default"
+  },
+  [command.COPY]: (r) => navigator.clipboard?.writeText(r.restText()).catch(() => {}),
+  [command.COPY_RICH]: (r) => {
+    r.sized()
+    navigator.clipboard?.writeText(r.restText()).catch(() => {})
+  },
+  [command.PASTE]: () =>
+    navigator.clipboard?.readText().then((text) => {
+      batch.event(event.TEXT, (out) => out.raw(new TextEncoder().encode(text)))
+      step()
+    }, () => {}),
+  [command.OPEN_LINK]: (r) => {
+    const address = r.restText()
+    if (/^(https?|mailto|tel):/i.test(address)) window.open(address, "_blank", "noopener")
+  },
+  [command.NOTIFY]: () => sound.ring(),
+  [command.UNREAD]: (r) => {
+    const count = r.u32()
+    document.title = count ? `(${count}) Rattlegram` : "Rattlegram"
+    if (count) navigator.setAppBadge?.(count).catch(() => {})
+    else navigator.clearAppBadge?.().catch(() => {})
+  },
+  [command.CARET]: (r) => hand.setCaret(r.i32(), r.i32(), r.i32()),
+  [command.FILE_PART]: (r) => files.part(r.u64(), r.size(), r.u32() !== 0, r.text(), r.rest()),
+  [command.OPEN_FILE]: (r) => files.open(r.u64()),
+  [command.CHECK_SAVED]: (r) => files.tell(r.u64()),
+  [command.SAVE_AS]: (r) => {
+    const key = r.u64()
+    batch.event(event.TARGET, (out) => out.u64(key).u32(1))
+  },
+  [command.CHECK_FILES]: (r) => {
+    const keys = []
+    while (!r.isDone) keys.push(r.u64())
+    batch.event(event.FILES, (out) => {
+      out.u32(keys.length)
+      keys.forEach((key) => out.u64(key).u32(files.saved.get(key)?.blob ? 1 : 0))
+    })
+  },
+  [command.READ_PART]: (r) => files.read(r.u64(), r.size(), r.u32(), r.u32() !== 0),
+  [command.DETACH]: (r) => files.detach(r.u64()),
+  [command.CHOOSE_FILES]: () => files.choose(),
+  [command.VIDEO_THUMB]: (r) => files.thumb(r.u64()),
+  [command.WEIGH]: (r) => {
+    const key = r.u64()
+    batch.event(event.WEIGHED, (out) => out.u64(key))
+  },
+  [command.SOUND_PART]: (r) => sound.part(r.u64(), r.size(), r.size(), r.u32() !== 0, r.rest()),
+  [command.SOUND_PLAY]: (r) => sound.play(r.u64(), r.u32(), r.u32()),
+  [command.SOUND_SET]: (r) => sound.set(r.u32() !== 0, r.u32()),
+  [command.SOUND_STOP]: () => sound.stop(),
+  [command.SOUND_FORGET]: (r) => sound.forget(r.u64()),
+  [command.CHIME]: (r) => sound.chime(r.u32() !== 0, r.rest().slice()),
+  [command.RECORD]: (r) => sound.record(r.u32()),
+  [command.VIDEO_OPEN]: (r) => {
+    const [id, size] = [r.u32(), r.size()]
+    r.u32()
+    r.u32()
+    films.open(id, { size, volume: r.u32(), speed: r.u32(), flags: r.u32() })
+  },
+  [command.VIDEO_OPEN_FILE]: (r) => {
+    const id = r.u32(), blob = files.blob(r.u64(), false)
+    r.u32()
+    r.u32()
+    films.open(id, { size: blob?.size ?? 0, volume: r.u32(), speed: r.u32(), flags: r.u32(), blob: blob ?? new Blob() })
+  },
+  [command.VIDEO_PART]: (r) => films.part(r.u32(), r.size(), r.rest()),
+  [command.VIDEO_ORDER]: (r) => films.order(r.u32(), r.u32(), r.u64()),
+  [command.VIDEO_CLOSE]: (r) => {
+    const [id, keeps] = [r.u32(), r.u32() !== 0]
+    films.close(id, keeps)
+    if (!keeps) pictures.forget(id)
+  },
+  [command.CACHE_GET]: async (r) => {
+    const key = r.u64()
+    const bytes = (await store?.file(r.rest()).catch(() => null)) ?? new Uint8Array()
+    batch.event(event.CACHE_GOT, (out) => out.u64(key).raw(bytes))
+    kick()
+  },
+  [command.CACHE_PUT]: (r) => {
+    const identity = r.sized().slice()
+    store?.keepFile(identity, r.rest().slice())
+  },
+  [command.CACHE_SETTINGS]: async (r) => {
+    const [what, value] = [r.u32(), r.u64()]
+    if (store) await store.settings(what, value, batch).catch(() => {})
+    else if (what !== 3) batch.event(event.CACHE_STATE, (out) => out.u64(0).u64(0).u32(0))
+    kick()
+  },
+  [command.THEME]: (r) => {
+    const look = r.u32()
+    const color = look & 2 ? `#${(look >>> 8).toString(16).padStart(6, "0")}` : look & 1 ? "#191816" : "#f0ede4"
+    document.documentElement.style.background = color
+    document.querySelector('meta[name="theme-color"]').content = color
+    document.documentElement.style.colorScheme = look & 1 ? "dark" : "light"
+  },
+  [command.STILL]: (r) => (pictures.isStill = r.u32() !== 0),
+  [command.WALL]: (r) => batch.numbers(event.PICTURE, r.u32(), 0),
+  [command.KEEP_WALL]: () => batch.numbers(event.WALL_KEPT, 0),
+  [command.COPY_PICTURE]: (r) => {
+    const key = r.u64(), blob = new Blob([r.rest().slice()])
+    const png = createImageBitmap(blob).then((bitmap) => {
+      const made = document.createElement("canvas")
+      made.width = bitmap.width
+      made.height = bitmap.height
+      made.getContext("2d").drawImage(bitmap, 0, 0)
+      return new Promise((done) => made.toBlob(done, "image/png"))
+    })
+    const tell = (isGood) => {
+      batch.event(event.PICTURE_COPIED, (out) => out.u64(key).u32(isGood ? 1 : 0))
+      kick()
+    }
+    navigator.clipboard?.write([new ClipboardItem({ "image/png": png })]).then(() => tell(true), () => tell(false))
+  },
+}
+// How it was cut and turned is left out here: this page can't edit yet.
+orders[command.PICTURE_EDITED] = async (r) => {
+  const [id, width, height] = [r.u32(), r.u32(), r.u32()]
+  const blob = await files.look(r.u64())
+  if (blob) return pictures.openBlob(id, width & 0x3fffffff, height, blob)
+  batch.numbers(event.PICTURE, id, 0)
+  kick()
+}
+// What answers "it couldn't be made", so that nothing waits for ever.
+for (const kind of [command.PICTURE_GROUND, command.FILM_STRIP]) {
+  orders[kind] = (r) => batch.numbers(event.PICTURE, r.u32(), 0)
+}
+orders[command.EDIT_FILE] = orders[command.FACE_STILL] = (r) => batch.numbers(event.EDITED, r.u32())
+
+const unknown = new Set()
+
+function obeyOne(kind, reader) {
+  const order = orders[kind]
+  if (order) return order(reader)
+  // What only Windows has, such as its tray: said once, for whoever works on this.
+  if (!unknown.has(kind)) console.debug("not done here yet:", kind)
+  unknown.add(kind)
+}
+
+function size() {
+  const view = globalThis.visualViewport
+  const style = getComputedStyle(document.body)
+  const inset = (side) => parseFloat(style[`padding${side}`]) || 0
+  const isWritten = view && innerHeight - view.height * view.scale > 120
+  // The bar at the foot of a phone is under the keyboard while that is there.
+  const width = innerWidth - inset("Left") - inset("Right")
+  const height = (view ? view.height : innerHeight) - inset("Top") - (isWritten ? 0 : inset("Bottom"))
+  const dense = Number(wanted.get("dense")) || devicePixelRatio || 1
+  return { width: Math.round(width * dense), height: Math.round(height * dense), dense, scale: Math.round(1000 * dense * Math.min(1, width / LEAST_WIDTH)) }
+}
+
+function fit() {
+  const now = size()
+  if (canvas.width === now.width && canvas.height === now.height) return now
+  canvas.width = now.width
+  canvas.height = now.height
+  canvas.style.width = `${now.width / now.dense}px`
+  canvas.style.height = `${now.height / now.dense}px`
+  if (isStarted) {
+    batch.numbers(event.RESIZED, now.width, now.height, now.scale)
+    // At once, or an empty canvas shows for a moment.
+    step()
+    if (frame) painter.draw(frame, ground)
+    isDirty = false
+  }
+  return now
+}
+
+function deviceName() {
+  const agent = navigator.userAgent
+  const device = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(agent)?.[0] ?? "Web"
+  const browser = /Firefox\/\d+|Edg\/\d+|Chrome\/\d+|Version\/[\d.]+(?=.*Safari)/.exec(agent)?.[0].replace("Version", "Safari").replace("Edg/", "Edge/").replace("/", " ")
+  return [device === "Macintosh" ? "Mac" : device, browser ?? "Browser"]
+}
+
+/// Only one page at a time may have the account, or the two would write over each other what they keep.
+function alone() {
+  return new Promise((done) => {
+    if (isDemo || !navigator.locks) return done(true)
+    navigator.locks.request("rattlegram", { ifAvailable: true }, (lock) => {
+      done(lock !== null)
+      // Held for as long as the page lives.
+      return lock && new Promise(() => {})
+    })
+  })
+}
+
+/// The application's keys, which web/build.py has turned around.
+function applicationKeys() {
+  if (!settings.keys) return ["1", "made up"]
+  const bytes = Uint8Array.from(atob(settings.keys), (letter, i) => letter.charCodeAt(0) ^ (i * 7 + 90) & 255)
+  return new TextDecoder().decode(bytes).split(" ")
+}
+
+async function begin() {
+  // In a frame of another site somebody could have the user click on what they don't see.
+  if (!isDemo && globalThis.top !== globalThis) return failed("in a frame", "Откройте Rattlegram отдельной страницей.")
+  if (!CanvasRenderingContext2D.prototype.roundRect) {
+    return failed("the browser is too old", "Этот браузер слишком старый. Нужен iOS 16.4 или новее, либо свежий Chrome.")
+  }
+  if (!(await alone())) return failed("another page has the account", "Rattlegram уже открыт в другой вкладке.")
+  const signs = new FontFace("Rattlegram Signs", "url(signs.ttf)")
+  const [made] = await Promise.all([
+    fetch(settings.engine ?? "engine.wasm").then((response) => Engine.load(response, (here) => {
+      document.getElementById("wait").textContent = `Загружаю Rattlegram… ${(here / 2 ** 20).toFixed(1).replace(".", ",")} МБ`
+    })),
+    signs.load().then((font) => document.fonts.add(font)),
+    // A browser that keeps nothing, as in a private window, still has the client for this once.
+    isDemo ? null : Store.open("rattlegram").then((opened) => (store = opened), (error) => console.error(error)),
+  ])
+  engine = made
+  engine.onfailed = failed
+  pictures = new Pictures(engine, (id, isGood) => {
+    batch.numbers(event.PICTURE, id, isGood ? 1 : 0)
+    kick()
+  })
+  painter = new Painter(canvas, texts, pictures)
+  files = new Files(batch, kick)
+  sound = new Sound(engine, files, batch, kick)
+  films = new Films(batch, kick, pictures, () => {
+    isDirty = true
+    draw()
+  })
+  hand = new Hand(canvas, batch, say)
+  hand.onfiles = (given) => files.attach(given)
+
+  let server = null
+  if (isDemo) {
+    net = new Pretend(engine, batch, kick)
+    server = await net.begin(settings.pictures ?? [])
+    if (!wanted.has("unscanned")) setTimeout(() => net.scan(), 1500)
+  } else {
+    net = new Net(engine, batch, kick, Boolean(settings.isTest))
+  }
+  await init(server)
+  listen()
+  document.body.classList.add("is-here")
+}
+
+async function init(server) {
+  const { width, height, scale } = fit()
+  const likes = (what) => matchMedia(what).matches
+  const languages = wanted.has("lang") ? [wanted.get("lang")] : (navigator.languages ?? [navigator.language])
+  let flags = (settings.isTest ? FLAG_TEST : 0) | (server ? FLAG_SERVER : FLAG_ASKS) | FLAG_PAGE
+  if (likes("(pointer: coarse)") || wanted.has("fingers")) flags |= FLAG_FINGERS
+  if (likes("(prefers-color-scheme: dark)")) flags |= FLAG_DARK
+  if (likes("(prefers-reduced-motion: reduce)")) flags |= FLAG_STILL
+  if (languages.some((one) => /^(ru|uk|be|kk|ky|uz|tg|hy|az)\b/i.test(one))) flags |= FLAG_RUSSIAN
+  const [device, system] = deviceName(), [apiId, apiHash] = applicationKeys()
+  const random = crypto.getRandomValues(new Uint8Array(64))
+  const [saved, choices] = store ? await Promise.all([store.secret("session"), store.plain("choices")]) : [new Uint8Array(), new Uint8Array()]
+  batch.event(event.INIT, (out) => {
+    out.u32(flags).u32(Number(apiId)).u32(width).u32(height).u32(scale).u32(-new Date().getTimezoneOffset())
+    out.text(apiHash).text(device).text(system).text(settings.version ?? "0")
+    out.sized(saved).sized(random).sized(choices)
+    if (server) out.raw([127, 0, 0, 1]).u32(443).raw(server)
+  })
+  batch.event(event.DOWNLOADS, (out) => out.text("").u32(0).u32(0))
+  batch.numbers(event.FOCUSED, document.hasFocus() ? 1 : 0)
+  isStarted = true
+  step()
+}
+
+function listen() {
+  addEventListener("resize", fit)
+  globalThis.visualViewport?.addEventListener("resize", fit)
+  // The page isn't pushed up by the keyboard, whatever the browser would like.
+  globalThis.visualViewport?.addEventListener("scroll", () => {
+    scrollTo(0, 0)
+    canvas.style.transform = visualViewport.offsetTop ? `translateY(${visualViewport.offsetTop}px)` : ""
+  })
+  const tell = (kind, ...values) => {
+    batch.numbers(kind, ...values)
+    step()
+  }
+  let hiddenAt = 0
+  document.addEventListener("visibilitychange", () => {
+    batch.numbers(event.AWAY, document.hidden ? AWAY_HIDDEN : 0)
+    if (document.hidden) hiddenAt = Date.now()
+    // A phone cuts the connections of a page that is away, and doesn't always tell it.
+    else if (Date.now() - hiddenAt > 5000) batch.event(event.NETWORK)
+    tell(event.FOCUSED, document.hidden ? 0 : 1)
+    if (!document.hidden) {
+      isDirty = true
+      draw()
+    }
+  })
+  addEventListener("focus", () => tell(event.FOCUSED, 1))
+  addEventListener("blur", () => document.hidden && tell(event.FOCUSED, 0))
+  addEventListener("online", () => batch.event(event.NETWORK) ?? step())
+  for (const kind of ["pointerdown", "touchend", "keydown"]) addEventListener(kind, () => sound.wake(), { capture: true, passive: true })
+  const theme = () => tell(event.THEME, matchMedia("(prefers-color-scheme: dark)").matches ? 1 : 0, matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 0, 0)
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme)
+  matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", theme)
+  // Android's button to go back, which would else close the client.
+  history.replaceState({ here: true }, "")
+  history.pushState({ over: true }, "")
+  addEventListener("popstate", () => {
+    history.pushState({ over: true }, "")
+    tell(event.KEY, 0xa6, 0)
+  })
+  addEventListener("dragover", (e) => e.preventDefault())
+  addEventListener("drop", (e) => {
+    e.preventDefault()
+    if (e.dataTransfer.files.length) files.attach([...e.dataTransfer.files])
+  })
+}
+
+function failed(text, words = "Что-то сломалось. Обновите страницу, вход сохранён.") {
+  document.body.classList.remove("is-here")
+  document.getElementById("wait").textContent = words
+  globalThis.RATTLEGRAM_FAILED = text
+}
+
+if (settings.isKept && globalThis.isSecureContext) navigator.serviceWorker?.register("sw.js").catch((error) => console.error(error))
+
+begin().catch((error) => {
+  console.error(error)
+  failed(String(error))
+})
+
+// For looking into it by hand and for tests.
+globalThis.rattlegram = { counts, batch, step, texts, get net() { return net }, get pictures() { return pictures }, get hand() { return hand }, get frame() { return frame } }

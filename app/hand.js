@@ -1,0 +1,383 @@
+// Fingers, the mouse and the keyboard, as the core knows them.
+
+import { event } from "./wire.js"
+
+const MOVE = 0, DOWN = 1, UP = 2, LEAVE = 3, RIGHT_DOWN = 4, DOUBLE = 5
+const SHIFT = 1, CTRL = 2, ALT = 4
+const KEY = { BACK: 8, ENTER: 13, ESCAPE: 27, GO_BACK: 0xa6 }
+
+/// In points: so far a finger may go before it isn't a tap, and so near the left edge a swipe goes back.
+const SLOP = 8, EDGE = 22, BACK_AFTER = 64
+const HOLD_MS = 430, DOUBLE_MS = 300, DOUBLE_NEAR = 28
+/// How much of its speed what was thrown keeps after each millisecond, as on an iPhone.
+const KEEPS = 0.998
+/// What is always before the caret in the hidden field, so that deleting is noticed in an empty one too.
+const FILL = "\n\n\n\n"
+
+const keysOf = (e) => (e.shiftKey ? SHIFT : 0) | (e.ctrlKey || e.metaKey ? CTRL : 0) | (e.altKey ? ALT : 0)
+
+export class Hand {
+  /// `say` has the core take the events at once, while the browser still knows that the user did something.
+  constructor(canvas, batch, say) {
+    Object.assign(this, { canvas, batch, say })
+    this.touch = null
+    this.fling = null
+    this.tapped = null
+    this.caret = null
+    this.#listenTouch()
+    this.#listenMouse()
+    this.#listenKeys()
+  }
+
+  /// Whether the keyboard of the phone is there, or could be.
+  get isOpen() {
+    return document.activeElement === this.field
+  }
+
+  get #scale() {
+    return this.canvas.width / this.canvas.clientWidth
+  }
+
+  #place(e) {
+    const area = this.canvas.getBoundingClientRect()
+    return [Math.round((e.clientX - area.left) * this.#scale), Math.round((e.clientY - area.top) * this.#scale)]
+  }
+
+  #pointer(action, [x, y], keys = 0) {
+    this.batch.numbers(event.POINTER, action, x, y, keys)
+  }
+
+  // Fingers.
+
+  #listenTouch() {
+    const { canvas } = this
+    const options = { passive: false }
+    canvas.addEventListener("touchstart", (e) => {
+      e.preventDefault()
+      if (e.touches.length > 1) return this.#pinchStart(e)
+      this.#touchStart(e.changedTouches[0])
+    }, options)
+    canvas.addEventListener("touchmove", (e) => {
+      e.preventDefault()
+      if (this.pinch) return this.#pinchMove(e)
+      const touch = [...e.changedTouches].find((one) => one.identifier === this.touch?.id)
+      if (touch) this.#touchMove(touch)
+    }, options)
+    const end = (isCancelled) => (e) => {
+      e.preventDefault()
+      if (this.pinch) {
+        if (e.touches.length < 2) this.pinch = null
+        this.touch = null
+        return
+      }
+      const touch = [...e.changedTouches].find((one) => one.identifier === this.touch?.id)
+      if (touch) this.#touchEnd(touch, isCancelled)
+    }
+    canvas.addEventListener("touchend", end(false), options)
+    canvas.addEventListener("touchcancel", end(true), options)
+  }
+
+  #touchStart(e) {
+    clearTimeout(this.leaving)
+    const at = this.#place(e), now = performance.now()
+    const wasFlying = this.fling !== null
+    this.fling = null
+    this.touch = {
+      id: e.identifier, start: at, at, kind: wasFlying ? "stopped" : "tap", begun: now,
+      moves: [[now, at[1]]], isAtEdge: e.clientX - this.canvas.getBoundingClientRect().left < EDGE,
+    }
+    const touch = this.touch
+    // What is under the finger lights up, but not when it only begins to scroll.
+    touch.light = setTimeout(() => {
+      if (this.touch !== touch || touch.kind !== "tap") return
+      this.#pointer(MOVE, touch.start)
+      this.say()
+    }, 60)
+    touch.hold = setTimeout(() => {
+      if (this.touch !== touch || (touch.kind !== "tap" && touch.kind !== "stopped")) return
+      touch.kind = "held"
+      navigator.vibrate?.(8)
+      this.#pointer(MOVE, touch.start)
+      this.#pointer(RIGHT_DOWN, touch.start)
+      this.say()
+    }, HOLD_MS)
+  }
+
+  #touchMove(e) {
+    const { touch } = this
+    const at = this.#place(e), now = performance.now(), scale = this.#scale
+    const [dx, dy] = [at[0] - touch.start[0], at[1] - touch.start[1]]
+    if (touch.kind === "tap" || touch.kind === "stopped") {
+      if (Math.hypot(dx, dy) < SLOP * scale) return
+      clearTimeout(touch.light)
+      clearTimeout(touch.hold)
+      if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+        touch.kind = touch.isAtEdge && dx > 0 ? "back" : "drag"
+      } else {
+        touch.kind = "scroll"
+        // The slop isn't made up for at once, or what is scrolled would jump.
+        touch.at = at
+      }
+      if (touch.kind === "drag") {
+        this.#pointer(MOVE, touch.start)
+        this.#pointer(DOWN, touch.start)
+      } else {
+        this.#pointer(LEAVE, touch.start)
+      }
+    }
+    if (touch.kind === "scroll") {
+      const by = at[1] - touch.at[1]
+      touch.at = at
+      touch.moves.push([now, at[1]])
+      while (touch.moves.length > 2 && now - touch.moves[0][0] > 90) touch.moves.shift()
+      if (by) this.#pan(touch.start, by)
+    } else if (touch.kind === "drag") {
+      this.#pointer(MOVE, at)
+      this.say(true)
+    }
+    touch.last = at
+  }
+
+  #touchEnd(e, isCancelled) {
+    const { touch } = this
+    this.touch = null
+    clearTimeout(touch.light)
+    clearTimeout(touch.hold)
+    const at = this.#place(e), now = performance.now(), scale = this.#scale
+    if (touch.kind === "drag") {
+      this.#pointer(UP, at)
+      this.#leave(at)
+    } else if (touch.kind === "back") {
+      if (!isCancelled && at[0] - touch.start[0] > BACK_AFTER * scale) this.#key(KEY.GO_BACK)
+    } else if (touch.kind === "scroll") {
+      const [first, last] = [touch.moves[0], touch.moves[touch.moves.length - 1]]
+      const passed = last[0] - first[0]
+      const speed = passed > 0 && now - last[0] < 60 ? (last[1] - first[1]) / passed : 0
+      if (!isCancelled && Math.abs(speed) > 0.12 * scale) this.fling = { place: touch.start, speed, last: now, rest: 0 }
+    } else if (touch.kind === "tap" && !isCancelled) {
+      const again = this.tapped && now - this.tapped.when < DOUBLE_MS && Math.hypot(at[0] - this.tapped.at[0], at[1] - this.tapped.at[1]) < DOUBLE_NEAR * scale
+      this.tapped = again ? null : { when: now, at: touch.start }
+      const place = again ? (this.lastTap ?? touch.start) : touch.start
+      this.lastTap = place
+      this.#pointer(MOVE, place)
+      this.#pointer(again ? DOUBLE : DOWN, place)
+      this.#pointer(UP, place)
+      this.say()
+      this.#followField(place)
+      this.#leave(place)
+      return
+    } else {
+      this.#leave(at)
+    }
+    this.say()
+  }
+
+  /// A finger that has gone is over nothing any more. What it lit fades a moment later.
+  #leave(at) {
+    clearTimeout(this.leaving)
+    this.leaving = setTimeout(() => {
+      this.#pointer(LEAVE, at)
+      this.say()
+    }, 90)
+  }
+
+  #pan([x, y], by) {
+    this.batch.numbers(event.PAN, x, y, by)
+    this.say(true)
+  }
+
+  /// What was thrown goes on by itself. Tells whether it still does.
+  tick(now) {
+    const { fling } = this
+    if (!fling) return false
+    const passed = Math.min(now - fling.last, 50)
+    if (passed <= 0) return true
+    fling.last = now
+    const slowed = Math.pow(KEEPS, passed)
+    // The way that it goes while its speed falls.
+    const way = fling.rest + (fling.speed * (slowed - 1)) / Math.log(KEEPS)
+    const by = Math.trunc(way)
+    fling.rest = way - by
+    fling.speed *= slowed
+    if (Math.abs(fling.speed) < 0.018 * this.#scale) this.fling = null
+    if (by) this.batch.numbers(event.PAN, ...fling.place, by)
+    return true
+  }
+
+  #pinchStart(e) {
+    clearTimeout(this.touch?.light)
+    clearTimeout(this.touch?.hold)
+    this.touch = null
+    this.fling = null
+    const [a, b] = e.touches
+    this.pinch = { apart: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
+  }
+
+  /// Two fingers do what the wheel does with Ctrl, which makes a photo larger.
+  #pinchMove(e) {
+    if (e.touches.length < 2) return
+    const [a, b] = e.touches
+    const apart = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+    const steps = Math.log(apart / this.pinch.apart) * 600
+    if (Math.abs(steps) < 6) return
+    this.pinch.apart = apart
+    const [x, y] = this.#place({ clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2 })
+    this.batch.numbers(event.WHEEL, x, y, Math.round(steps), CTRL)
+    this.say(true)
+  }
+
+  // The mouse, for a computer's browser.
+
+  #listenMouse() {
+    const { canvas } = this
+    canvas.addEventListener("mousemove", (e) => {
+      this.#pointer(MOVE, this.#place(e), keysOf(e))
+      this.say(true)
+    })
+    canvas.addEventListener("mousedown", (e) => {
+      e.preventDefault()
+      const at = this.#place(e)
+      if (e.button === 0) {
+        this.#pointer(e.detail % 2 === 0 ? DOUBLE : DOWN, at, keysOf(e))
+        this.say()
+        this.#followField(at)
+      }
+    })
+    canvas.addEventListener("contextmenu", (e) => {
+      e.preventDefault()
+      this.#pointer(RIGHT_DOWN, this.#place(e), keysOf(e))
+      this.say()
+    })
+    addEventListener("mouseup", (e) => {
+      if (e.button !== 0) return
+      this.#pointer(UP, this.#place(e), keysOf(e))
+      this.say()
+    })
+    canvas.addEventListener("mouseleave", (e) => {
+      this.#pointer(LEAVE, this.#place(e))
+      this.say()
+    })
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault()
+      const lines = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1
+      const [x, y] = this.#place(e)
+      this.batch.numbers(event.WHEEL, x, y, Math.round(-e.deltaY * lines * 1.2), keysOf(e))
+      this.say(true)
+    }, { passive: false })
+  }
+
+  // The keyboard.
+
+  #listenKeys() {
+    const field = (this.field = document.createElement("textarea"))
+    field.id = "field"
+    field.autocapitalize = "sentences"
+    field.autocomplete = "off"
+    field.setAttribute("autocorrect", "on")
+    field.enterKeyHint = "enter"
+    field.spellcheck = false
+    field.tabIndex = -1
+    field.setAttribute("aria-label", "Сообщение")
+    document.body.append(field)
+    this.#refill()
+    field.addEventListener("input", (e) => this.#typed(e))
+    field.addEventListener("compositionend", () => queueMicrotask(() => this.#tidy()))
+    field.addEventListener("paste", (e) => {
+      e.preventDefault()
+      const files = [...e.clipboardData.files]
+      if (files.length) return this.onfiles?.(files)
+      const text = e.clipboardData.getData("text/plain")
+      if (text) this.batch.event(event.TEXT, (out) => out.raw(new TextEncoder().encode(text)))
+      this.say()
+    })
+    addEventListener("keydown", (e) => {
+      // A composition is the field's own affair, and so are letters and deleting, which come as what was typed.
+      if (e.isComposing || e.keyCode === 229) return
+      const keys = keysOf(e)
+      const isTyped = e.key.length === 1 && !(keys & CTRL)
+      const isDeleting = e.keyCode === KEY.BACK && !keys
+      if ((isTyped || isDeleting) && document.activeElement === field) return
+      if (isTyped) {
+        // Nobody has touched a field yet, so the letter goes there by itself.
+        this.batch.event(event.TEXT, (out) => out.raw(new TextEncoder().encode(e.key)))
+        this.say()
+        field.focus({ preventScroll: true })
+        return e.preventDefault()
+      }
+      if ([16, 17, 18, 91, 93].includes(e.keyCode)) return
+      // The browser's own: pasting comes as an event, and reloading and its tools are the user's.
+      if (keys & CTRL && (e.key === "v" || e.code === "KeyV" || e.code === "KeyR" || (keys & SHIFT && e.code === "KeyI"))) return
+      if (e.keyCode >= 112 && e.keyCode <= 123) return
+      e.preventDefault()
+      this.#key(e.keyCode, keys)
+    })
+  }
+
+  #key(code, keys = 0) {
+    this.batch.numbers(event.KEY, code, keys)
+    this.say()
+  }
+
+  /// The keyboard comes up when a field was touched, and goes when nothing is written in any more.
+  #followField([x, y]) {
+    const { caret, field } = this
+    const scale = this.#scale
+    if (!caret) {
+      if (this.isOpen) field.blur()
+      return
+    }
+    const isNear = y > caret.y - 26 * scale && y < caret.y + caret.height + 26 * scale
+    if (isNear) {
+      this.#refill()
+      field.focus({ preventScroll: true })
+    }
+  }
+
+  /// Where typing goes, or nowhere with no height.
+  setCaret(x, y, height) {
+    this.caret = height > 0 ? { x, y, height } : null
+    if (!this.caret) {
+      if (this.isOpen) this.field.blur()
+      return
+    }
+    const scale = this.#scale
+    const area = this.canvas.getBoundingClientRect()
+    // An iPhone pushes the page up to show a field that its keyboard would cover, so the hidden one stays above that.
+    const top = matchMedia("(pointer: coarse)").matches ? Math.min(y / scale, 180) : y / scale
+    this.field.style.transform = `translate(${area.left + x / scale}px, ${area.top + top}px)`
+  }
+
+  #refill() {
+    this.field.value = this.known = FILL
+    this.field.setSelectionRange(FILL.length, FILL.length)
+  }
+
+  #tidy() {
+    if (this.field.value.length > 400 || this.field.value.length < 2) this.#refill()
+  }
+
+  /// What a phone's keyboard has done is found by what the field holds now: it may have put another word in the place of one.
+  #typed(e) {
+    const { field, batch } = this
+    const [old, now] = [this.known, field.value]
+    let same = 0
+    const most = Math.min(old.length, now.length)
+    while (same < most && old[same] === now[same]) same += 1
+    // Not within a letter of two units.
+    if (same && same < old.length && /[\ud800-\udbff]/.test(old[same - 1])) same -= 1
+    let after = 0
+    while (after < most - same && old[old.length - 1 - after] === now[now.length - 1 - after]) after += 1
+    // Only what is at the end is in the core's field at the caret.
+    if (after) after = 0
+    const gone = [...old.slice(same)].length
+    for (let i = 0; i < gone; i++) batch.numbers(event.KEY, KEY.BACK, 0)
+    const lines = now.slice(same).split("\n")
+    lines.forEach((line, i) => {
+      if (i) batch.numbers(event.KEY, KEY.ENTER, SHIFT)
+      if (line) batch.event(event.TEXT, (out) => out.raw(new TextEncoder().encode(line)))
+    })
+    this.known = now
+    this.say()
+    if (!e.isComposing) this.#tidy()
+  }
+}
