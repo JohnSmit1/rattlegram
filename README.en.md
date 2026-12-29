@@ -51,16 +51,17 @@
 - Folders, also shared ones, the archive, pinned chats, several accounts
 - Reactions, stickers, custom and Premium emoji, GIFs, message effects
 - Voice and round video messages, transcription, media that disappears
-- Stories: watching and posting
+- Stories: watching and posting, with music, albums and drafts
+- A video or an emoji as a profile photo
 - Videos in HEVC, VP9, MKV, MOV and WebM without codecs from Microsoft Store
 - An editor of photos and videos before they go, and lighter versions of heavy videos
 - Posts with headings, tables, formulas and code
 - Polls, checklists, translation, mistakes in a text mended
-- Managing channels and groups, statistics, invitations
+- Managing channels, groups and communities, statistics, invitations
 - A passcode, proxies, export of a chat, of a topic and of the whole account
 - Themes for private chats, and a calendar that shows each day by its picture
 - The interface in English and Russian
-- A dark and a light theme, and one in the colours of the usual Telegram
+- A dark and a light theme, one in the colours of the usual Telegram, colours of your own, and theme files of Telegram Desktop
 
 </details>
 
