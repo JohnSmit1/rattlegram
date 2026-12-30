@@ -30,6 +30,13 @@ h1 { margin: 0; font-size: clamp(30px, 4.2vw, 52px); line-height: 1.14; font-wei
 .press.calm { background: #44423d; color: var(--text); box-shadow: inset 0 calc(var(--s) * -1) 0 #34322e; } .press.calm:hover { background: #514e48; }
 .press svg { width: 21px; height: 24px; }
 .get { margin-top: 34px; display: grid; justify-items: center; gap: 16px; }
+/* Two ways to it: the program first on a computer, and the page on whatever has no mouse. */
+.ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 18px; }
+@media (hover: none) and (pointer: coarse) {
+  .ways .web { order: -1; color: var(--ink); background: var(--clay); box-shadow: inset 0 calc(var(--s) * -1) 0 #b0543a; }
+  .ways .pc { color: var(--text); background: #44423d; box-shadow: inset 0 calc(var(--s) * -1) 0 #34322e; }
+}
+.two.phones { grid-template-columns: 1.05fr 1fr; } .two.phones video { background: none; }
 .small { font-size: 17px; color: var(--soft); margin: 0; }
 .hint { align-self: end; margin-top: 56px; }
 
@@ -43,7 +50,7 @@ video, section img { display: block; width: 100%; height: auto; border-radius: 2
 .list { display: grid; grid-template-columns: 1fr 1fr; gap: 0 52px; }
 .two.lab { grid-template-columns: 1.5fr 1fr; } .lab img { background: none; border-radius: 0; max-width: 320px; margin: 0 auto; transition: transform .3s cubic-bezier(.2, 1.4, .4, 1); } .lab a:hover img { transform: translateY(-6px) rotate(-3deg); }
 .get.row { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 28px; justify-items: start; }
-@media (max-width: 860px) { .two, .two.turned, .two.lab, .list { grid-template-columns: 1fr; } .two.turned > :first-child { order: 2; } header { padding: 20px 22px; } }
+@media (max-width: 860px) { .two, .two.turned, .two.lab, .two.phones, .list { grid-template-columns: 1fr; } .two.turned > :first-child { order: 2; } header { padding: 20px 22px; } }
 
 /* How one sounds. */
 .tune { margin-top: 26px; display: grid; gap: 22px; }
