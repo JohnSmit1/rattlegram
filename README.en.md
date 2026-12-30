@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://johnsmit1.github.io/rattlegram/en/">The page where the snake lives</a> · <a href="README.md">Русский</a> · English · <a href="https://github.com/JohnSmit1/rattlegram/releases">What's new</a>
+  <a href="https://rattlegram.org/app/"><b>Open in the browser</b></a> · <a href="https://rattlegram.org/en/">The page where the snake lives</a> · <a href="README.md">Русский</a> · English · <a href="https://github.com/JohnSmit1/rattlegram/releases">What's new</a>
 </p>
 
 <p align="center"><img src="img/show.webp" width="100%" alt="A message flies out of the field and lands in the chat, and a deleted one breaks into pixels"></p>
@@ -23,7 +23,7 @@
 
 **Pixels are matter.** Words fly out of the field and land in the chat, a deleted message falls to pieces, a photo comes together from large squares. Snow falls behind the chat and lies down on the messages. All of it is drawn only while somebody looks, and one switch turns it off.
 
-**You hear who writes.** Everybody has a sound of their own: the client makes a melody out of their Telegram number. There is nothing to set up. [Hear what you sound like](https://johnsmit1.github.io/rattlegram/en/#sound).
+**You hear who writes.** Everybody has a sound of their own: the client makes a melody out of their Telegram number. There is nothing to set up. [Hear what you sound like](https://rattlegram.org/en/#sound).
 
 **Scheduled posts without the pain.** Your usual times are on the left, the day with what already waits is on the right. Rest on a time and the post takes its place there; one click and it is scheduled.
 
@@ -38,6 +38,10 @@
 **A search that forgives.** The wrong keyboard layout, Latin letters for Cyrillic ones, a typo: it still finds the chat.
 
 **Chats in windows of their own**, a video over other programs, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> through the last chats, and a quick look: hold the button on a face and the chat unfolds without being marked as read.
+
+**On your phone and in the browser.** The same client opens at [rattlegram.org/app](https://rattlegram.org/app/). On a phone it has screens of its own: folders turn under your finger, a swipe closes a chat, photos and stories are thrown away downwards. There are no calls in the browser yet.
+
+<p align="center"><img src="img/phone.webp" width="62%" alt="Rattlegram on a phone: the chats with their stories, and a channel's post with northern lights"></p>
 
 **Helpers.** Claude, Codex and other agents can read chats and write in your name over MCP. Access is off by default, and can be given for reading only or for a single folder.
 
