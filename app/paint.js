@@ -1,5 +1,5 @@
-// Drawing a frame of the core's on a canvas: core/src/ui/frame.rs says what its shapes are. All of them are drawn each time,
-// which a phone's graphics do faster than anything that would find out what has changed.
+// Drawing a frame of the core's on a usual canvas, where gl.js can't be: core/src/ui/frame.rs says what the shapes are. All of
+// them are drawn each time.
 
 import { css } from "./text.js"
 
@@ -26,9 +26,9 @@ const RAMP = ".,:;i1tfLCG08@"
 const LIGHTS = [72, 112, 150, 188, 222, 255]
 
 /// The runs of pixels of each sign as column, row and length.
-const RUNS = new Array(256).fill(null)
+export const RUNS = new Array(256).fill(null)
 /// How much of a whole cell shows, for a world where each cell is one pixel.
-const COVERS = new Uint8Array(256)
+export const COVERS = new Uint8Array(256)
 for (let sign = 33; sign < 256; sign++) {
   const letter = String.fromCharCode(sign)
   let rows = Object.entries(SIGNS).find(([signs]) => sign < 127 && signs.includes(letter))?.[1]
@@ -63,7 +63,7 @@ const newCanvas = (width, height) => {
   return canvas
 }
 
-const part = (color, cover) => (((color >>> 24) * cover / 255) << 24 | color & 0xffffff) >>> 0
+export const part = (color, cover) => (((color >>> 24) * cover / 255) << 24 | color & 0xffffff) >>> 0
 
 export class Painter {
   constructor(canvas, texts, pictures) {
@@ -596,7 +596,7 @@ export class Painter {
 }
 
 /// The same number from 0 to 1 for the same cell.
-function chance(column, row) {
+export function chance(column, row) {
   let mixed = Math.imul(column, 0x9e3779b1) ^ Math.imul(row, 0x85ebca77)
   mixed = Math.imul(mixed ^ mixed >>> 15, 0x2c1b3c6d)
   return ((mixed ^ mixed >>> 12) >>> 8) / 16777216
@@ -613,7 +613,7 @@ function mixed(a, b) {
 const tenth = (number, at) => (number >>> at & 1023) / 1024
 
 /// Where a grain is now, how large, and how much of it shows. It comes up and goes out again, each time elsewhere.
-function grain(column, row, one, { tick, unit, step, cell, wind, hole }, levels) {
+export function grain(column, row, one, { tick, unit, step, cell, wind, hole }, levels) {
   const number = mixed(mixed(column, row), one)
   const lives = 850 + (number & 1023), time = tick + (number >>> 10 & 4095)
   const turn = Math.floor(time / lives), age = (time % lives) / lives

@@ -5,6 +5,8 @@ import { css } from "./text.js"
 /// Moving stickers are drawn so often, and no longer than this at once, so that a scroll stays smooth.
 const FRAMES_A_SECOND = 30
 const MOST_AT_ONCE_MS = 7
+/// The frames of small ones are kept, up to so many bytes for one and for all, and then cost nothing any more.
+const MOST_KEPT = 3 << 20, MOST_KEPT_IN_ALL = 48 << 20
 /// Pictures much larger than what they are shown at are made smaller once.
 const WORTH = 1.4
 
@@ -20,16 +22,19 @@ function newCanvas(width, height) {
 }
 
 export class Pictures {
-  /// `ready` is told each number whose picture has come or can't be shown.
-  constructor(engine, ready) {
-    this.engine = engine
-    this.ready = ready
+  /// `ready` is told each number whose picture has come or can't be shown, and `changed` when one looks different.
+  constructor(engine, ready, changed) {
+    Object.assign(this, { engine, ready, changed })
+    this.kept = 0
+    this.#hire()
     this.all = new Map()
     this.orders = new Map()
     this.last = 0
     /// What was drawn since the last tick, which is all that has to move.
     this.seen = new Set()
     this.isStill = false
+    /// Whether the painter takes pixels, and not canvases.
+    this.isRaw = false
   }
 
   /// A picture that is here, as the painter needs it.
@@ -60,17 +65,78 @@ export class Pictures {
     return picture.tint.canvas
   }
 
+  /// The thread that draws moving stickers. A page that may have none draws them itself.
+  #hire() {
+    this.opening = new Map()
+    try {
+      this.player = new Worker("player.js", { type: "module" })
+    } catch {
+      return
+    }
+    this.player.postMessage({ module: this.engine.module })
+    this.player.onmessage = ({ data }) => this.#played(data)
+    this.player.onerror = () => {
+      this.player = null
+      for (const [id, one] of this.opening) this.#openDrawing(id, one.width, one.height, one.bytes, one.isStill, one.isOnce)
+      this.opening.clear()
+    }
+  }
+
+  #played({ id, drawing, frames, rate, frame, pixels, isBad }) {
+    if (pixels === undefined) {
+      const one = this.opening.get(id)
+      this.opening.delete(id)
+      // It may have been let go of, or ordered anew.
+      if (!one || this.orders.get(id) !== one.order) return void (drawing && this.player.postMessage({ order: "close", drawing }))
+      this.orders.delete(id)
+      if (isBad) return this.ready(id, false)
+      const picture = this.#drawing(one.width, one.height, drawing, frames, rate, one.isStill, one.isOnce)
+      picture.sw = 0
+      this.#keep(id, picture)
+      return this.#ask(id, picture, 0)
+    }
+    const picture = this.all.get(id)
+    if (picture?.drawing !== drawing) return
+    picture.isAsked = false
+    if (!pixels.length) return
+    const isFirst = picture.sw === 0
+    picture.sw = picture.wide
+    if (picture.cache) {
+      picture.cache.set(frame, pixels)
+      this.kept += pixels.length
+    }
+    this.#lay(picture, frame, pixels)
+    if (isFirst) this.ready(id, true)
+    else this.changed()
+  }
+
+  #unkeep(picture) {
+    for (const pixels of picture.cache?.values() ?? []) this.kept -= pixels.length
+    picture.cache = null
+  }
+
+  #ask(id, picture, frame) {
+    picture.isAsked = true
+    this.player.postMessage({ order: "draw", id, drawing: picture.drawing, frame, w: picture.wide, h: picture.sh })
+  }
+
   #keep(id, picture) {
     this.#drop(this.all.get(id))
     picture.key = ++this.last
+    picture.id = id
     this.all.set(id, picture)
   }
 
   #drop(picture) {
     if (!picture) return
     picture.close?.()
+    picture.free?.()
     if (picture.source instanceof ImageBitmap) picture.source.close()
-    if (picture.drawing) this.engine.words.drawing_close(picture.drawing)
+    if (picture.drawing) {
+      if (this.player) this.player.postMessage({ order: "close", drawing: picture.drawing })
+      else this.engine.words.drawing_close(picture.drawing)
+      this.#unkeep(picture)
+    }
     if (picture.film) {
       picture.film.pause()
       picture.film.removeAttribute("src")
@@ -93,7 +159,7 @@ export class Pictures {
     this.orders.set(id, order)
     let bitmap = null
     try {
-      bitmap = await createImageBitmap(blob)
+      bitmap = await createImageBitmap(blob, { premultiplyAlpha: "premultiply" })
       const times = Math.max(width / bitmap.width, height / bitmap.height)
       if (times * WORTH < 1 && globalThis.OffscreenCanvas) {
         const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * times)), Math.max(1, Math.round(bitmap.height * times)))
@@ -115,30 +181,50 @@ export class Pictures {
   }
 
   #openDrawing(id, width, height, bytes, isStill, isOnce) {
+    if (this.player) {
+      const order = ++this.last
+      this.orders.set(id, order)
+      this.opening.set(id, { width, height, bytes, isStill, isOnce, order })
+      return this.player.postMessage({ order: "open", id, bytes })
+    }
     const { engine } = this
     const drawing = engine.words.drawing_open(engine.give(bytes))
     if (!drawing) return this.ready(id, false)
     const [frames, rate] = new Float32Array(engine.last().buffer.slice(0, 8))
-    // Fine lines need every pixel, but a large sticker needn't have three for each point of a phone.
-    const times = Math.min(1, 420 / Math.max(width, height))
-    const canvas = newCanvas(Math.max(1, Math.round(width * times)), Math.max(1, Math.round(height * times)))
-    const picture = {
-      source: canvas, sw: canvas.width, sh: canvas.height, drawing, frames, rate, frame: -1, passed: 0, pace: 1000, isOnce,
-      moves: !isStill && frames > 1, context: canvas.getContext("2d"),
-    }
+    const picture = this.#drawing(width, height, drawing, frames, rate, isStill, isOnce)
     this.#keep(id, picture)
     this.#drawFrame(picture, 0)
     this.ready(id, true)
   }
 
+  #drawing(width, height, drawing, frames, rate, isStill, isOnce) {
+    // Fine lines need every pixel, but a large sticker needn't have three for each point of a phone.
+    const times = Math.min(1, 420 / Math.max(width, height))
+    const [wide, sh] = [width, height].map((side) => Math.max(1, Math.round(side * times)))
+    const moves = !isStill && frames > 1
+    const step = Math.max(1, Math.round(rate / FRAMES_A_SECOND))
+    const isSmall = moves && Math.ceil(frames / step) * wide * sh * 4 <= MOST_KEPT
+    return {
+      source: this.isRaw ? null : newCanvas(wide, sh), sw: wide, wide, sh, drawing, frames, rate, frame: -1, passed: 0, pace: 1000, isOnce, moves,
+      cache: isSmall ? new Map() : null,
+    }
+  }
+
   #drawFrame(picture, frame) {
     const { engine } = this
-    const at = engine.words.drawing_draw(picture.drawing, frame, picture.sw, picture.sh)
+    const pixels = engine.taken(engine.words.drawing_draw(picture.drawing, frame, picture.sw, picture.sh))
     picture.frame = frame
-    const length = engine.words.answer_length()
-    if (!length) return
-    const pixels = new Uint8ClampedArray(engine.words.memory.buffer, at, length)
-    picture.context.putImageData(new ImageData(pixels.slice(), picture.sw, picture.sh), 0, 0)
+    if (pixels.length) this.#lay(picture, frame, pixels)
+  }
+
+  /// Puts the pixels of a frame where the painter finds them.
+  #lay(picture, frame, pixels) {
+    picture.frame = frame
+    picture.version = (picture.version ?? 0) + 1
+    // The graphics processor takes them as they are.
+    if (this.isRaw) return void (picture.pixels = pixels)
+    picture.context ??= picture.source.getContext("2d")
+    picture.context.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), picture.wide, picture.sh), 0, 0)
   }
 
   #openFilm(id, bytes, type, isStill, isOnce) {
@@ -153,6 +239,17 @@ export class Pictures {
       if (this.all.get(id) !== picture) return
       picture.sw = film.videoWidth
       picture.sh = film.videoHeight
+      picture.version = 1
+      if (film.requestVideoFrameCallback) {
+        picture.hasNew = true
+        const next = () => {
+          if (this.all.get(id) !== picture) return
+          picture.version += 1
+          picture.hasNew = true
+          film.requestVideoFrameCallback(next)
+        }
+        film.requestVideoFrameCallback(next)
+      }
       this.ready(id, true)
     }, { once: true })
     film.addEventListener("error", () => this.all.get(id) === picture && this.ready(id, false), { once: true })
@@ -166,9 +263,10 @@ export class Pictures {
     if (old?.source === source) {
       old.sw = sw
       old.sh = sh
+      old.version += 1
       return
     }
-    this.#keep(id, { source, sw, sh })
+    this.#keep(id, { source, sw, sh, version: 0, isLive: true })
   }
 
   pace(id, pace, isRestarted) {
@@ -202,7 +300,9 @@ export class Pictures {
       if (picture.film) {
         if (isHeld) picture.film.pause()
         else if (picture.film.paused && !picture.film.ended) picture.film.play().catch(() => {})
-        hasChanged ||= !isHeld
+        // The page is drawn anew when the film has gone on, and not with every frame of the screen.
+        hasChanged ||= picture.hasNew ?? !isHeld
+        if (picture.hasNew) picture.hasNew = false
         continue
       }
       if (isHeld) continue
@@ -211,9 +311,19 @@ export class Pictures {
       let frame = Math.floor((picture.passed * picture.rate) / 1000 / step) * step
       if (picture.isOnce) frame = Math.min(frame, picture.frames - 1)
       else frame %= picture.frames
-      if (frame === picture.frame || performance.now() > until) continue
-      this.#drawFrame(picture, frame)
-      hasChanged = true
+      if (frame === picture.frame) continue
+      const kept = picture.cache?.get(frame)
+      if (kept) {
+        this.#lay(picture, frame, kept)
+        hasChanged = true
+      } else if (this.player) {
+        // All that is kept has its end, and what is asked for comes when it is made.
+        if (this.kept > MOST_KEPT_IN_ALL) this.#unkeep(picture)
+        if (!picture.isAsked) this.#ask(picture.id, picture, frame)
+      } else if (performance.now() <= until) {
+        this.#drawFrame(picture, frame)
+        hasChanged = true
+      }
     }
     return hasChanged
   }

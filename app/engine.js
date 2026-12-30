@@ -18,11 +18,7 @@ export class Engine {
   /// `progress` is told how many bytes have come.
   static async load(response, progress) {
     if (progress && response.body) response = watched(response, progress)
-    const engine = new Engine()
-    const page = {
-      clock: () => performance.now(),
-      note: (at, length) => engine.failed(decoder.decode(new Uint8Array(engine.words.memory.buffer, at, length).slice())),
-    }
+    const engine = new Engine(), page = engine.#page()
     let made
     try {
       made = await WebAssembly.instantiateStreaming(response.clone(), { page })
@@ -30,9 +26,27 @@ export class Engine {
       // A server that doesn't say what kind of file it is.
       made = await WebAssembly.instantiate(await response.arrayBuffer(), { page })
     }
-    engine.words = made.instance.exports
-    engine.words.begin()
-    return engine
+    engine.module = made.module
+    return engine.#begin(made.instance)
+  }
+
+  /// Another one of the same, for another thread.
+  static async of(module) {
+    const engine = new Engine()
+    return engine.#begin(await WebAssembly.instantiate(module, { page: engine.#page() }))
+  }
+
+  #page() {
+    return {
+      clock: () => performance.now(),
+      note: (at, length) => this.failed(decoder.decode(new Uint8Array(this.words.memory.buffer, at, length).slice())),
+    }
+  }
+
+  #begin(instance) {
+    this.words = instance.exports
+    this.words.begin()
+    return this
   }
 
   /// What the core has said before it ended for good.

@@ -21,6 +21,13 @@
   html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #191816; }
   body { position: fixed; inset: 0; box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  /* An iPhone tells a page that was opened from the home screen that it is lower than it is, by the height of the status bar:
+     WebKit's bugs 301108 and 313800. Only this unit knows better, and only what stands in the page's own flow reaches down there. */
+  .is-home { height: 100lvh; }
+  .is-home body { position: relative; inset: auto; height: 100lvh; }
+  #whole { position: absolute; top: 0; width: 0; height: 100lvh; visibility: hidden; }
+  #meter { position: fixed; left: 50%; top: env(safe-area-inset-top); transform: translateX(-50%); padding: 3px 8px; border-radius: 6px; background: #000c; color: #f0ede4;
+    font: 11px/1.35 ui-monospace, monospace; text-align: center; white-space: pre; pointer-events: none; }
   #screen { display: block; visibility: hidden; outline: none; }
   .is-here #screen { visibility: visible; }
   #wait { position: fixed; inset: 0; margin: auto; height: 3em; text-align: center; color: #8d8a80; font: 17px/1.5 system-ui, sans-serif; padding: 0 24px; }

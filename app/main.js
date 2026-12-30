@@ -6,6 +6,7 @@ import { Films } from "./films.js"
 import { Hand } from "./hand.js"
 import { Net, Pretend } from "./net.js"
 import { Notices } from "./notices.js"
+import { GlPainter } from "./gl.js"
 import { Painter } from "./paint.js"
 import { Pictures } from "./pictures.js"
 import { Sound } from "./sound.js"
@@ -33,6 +34,8 @@ let engine, store, net, pictures, painter, sound, films, files, hand, notices
 let frame = null, ground = null
 let isMoving = false, isDirty = false, isKicked = false, isStepping = false, isDrawing = false, isStarted = false
 let wakeTimer = 0
+/// So many times in a row what was thrown hasn't moved.
+let stuck = 0
 const counts = { steps: 0, frames: 0, stepMs: 0, drawMs: 0, worstMs: 0 }
 
 /// The core takes what has happened and says what to do, until nothing is left to tell it.
@@ -74,20 +77,67 @@ function draw() {
 
 function show(now) {
   isDrawing = false
-  const isFlying = hand.tick(now)
+  const isFlying = hand.tick(now), before = frame
   if (isMoving || isFlying || batch.count) step()
+  // What was thrown has come to its end, and a touch isn't to stop it but to press.
+  if (!hand.fling || !hand.thrown) stuck = 0
+  else if (!looksLike(before, frame)) stuck = 0
+  else if (++stuck >= 2) hand.fling = null
   const hasChanged = pictures.tick(now)
   if ((isDirty || hasChanged) && frame) {
     const start = performance.now()
     isDirty = false
     pictures.seen.clear()
-    painter.draw(frame, ground)
+    try {
+      painter.draw(frame, ground)
+    } catch (error) {
+      failedToDraw(error)
+    }
     const took = performance.now() - start
+    meter?.drawn(now)
     counts.frames += 1
     counts.drawMs += took
     counts.worstMs = Math.max(counts.worstMs, took)
   }
   if ((isMoving || hand.fling || pictures.isMoving) && !document.hidden) draw()
+}
+
+/// A phone takes the graphics from a page that is away, and gives them back. If it doesn't, only a new start does.
+function mournGraphics() {
+  if (painter?.isLost && !document.hidden) setTimeout(() => painter.isLost && !document.hidden && location.reload(), 2000)
+}
+
+/// What the graphics processor can't draw the usual canvas does, from the next start on, which is now.
+function failedToDraw(error) {
+  console.error(error)
+  if (!(painter instanceof GlPainter) || !store) return
+  store.keepPlain("painter", Uint8Array.of(1))
+  setTimeout(() => location.reload(), 300)
+}
+
+/// How many numbers each shape of a frame has, as gl.js reads them. Those that have lists are 0.
+const SIZES = [0, 7, 6, 7, 5, 1, 8, 8, 2, 1, 7, 7, 15, 7, 0, 0, 11, 1, 5, 6, 9, 10, 0, 20, 3, 1]
+
+/// Whether two frames show the same, but for the snow, which never rests.
+function looksLike(one, other) {
+  if (one === other) return true
+  if (!one || !other) return false
+  let i = 0, j = 0
+  while (i < one.length && j < other.length) {
+    const kind = one[i]
+    if (kind !== other[j]) return false
+    if (kind === 15) {
+      i += 8 + one[i + 7] * 2
+      j += 8 + other[j + 7] * 2
+      continue
+    }
+    const size = kind === 14 ? 8 + one[i + 7] * 2 : kind === 22 ? 4 + one[i + 3] * 2 : SIZES[kind]
+    if (!size) return false
+    for (let k = 1; k < size; k++) if (one[i + k] !== other[j + k]) return false
+    i += size
+    j += size
+  }
+  return i >= one.length && j >= other.length
 }
 
 function obey(commands) {
@@ -159,6 +209,10 @@ const orders = {
     r.u64()
     const note = { title: r.text(), body: r.text(), isSilent: r.u32() !== 0, user: String(r.u64()), peer: String(r.u64()), id: r.u32() }
     notices.tell(note).catch((error) => console.error(error))
+  },
+  [command.METER]: (r) => {
+    meter?.end()
+    meter = r.u32() ? new Meter() : null
   },
   [command.PUSH]: (r) => notices.turn(r.u32() !== 0).catch((error) => console.error(error)),
   [command.PUSH_LOOK]: (r) => notices.look(r.u32() !== 0, r.restText()).catch((error) => console.error(error)),
@@ -287,16 +341,66 @@ function obeyOne(kind, reader) {
   unknown.add(kind)
 }
 
+/// How fast it all goes, over the screen: for whoever says that it is slow, and to see why.
+let meter = null
+class Meter {
+  constructor() {
+    this.box = document.createElement("div")
+    this.box.id = "meter"
+    document.body.append(this.box)
+    this.begin()
+    this.timer = setInterval(() => this.say(), 500)
+  }
+
+  begin() {
+    this.was = { ...counts, at: performance.now() }
+    this.gaps = []
+  }
+
+  /// Only what follows the frame before at once is a gap: at rest nothing is drawn.
+  drawn(now) {
+    if (this.last && now - this.last < 200) this.gaps.push(now - this.last)
+    this.last = now
+  }
+
+  say() {
+    const { was, gaps } = this, passed = performance.now() - was.at
+    const mean = (time, count) => ((counts[time] - was[time]) / Math.max(1, counts[count] - was[count])).toFixed(1)
+    const middle = gaps.sort((a, b) => a - b)[gaps.length >> 1] ?? 0
+    const inset = (side) => parseFloat(getComputedStyle(document.body)[`padding${side}`]) || 0
+    this.box.textContent = [
+      `${Math.round(((counts.frames - was.frames) / passed) * 1000)} к/с  кадр ${middle.toFixed(0)} мс, худший ${(gaps.at(-1) ?? 0).toFixed(0)}`,
+      `логика ${mean("stepMs", "steps")}  рисование ${mean("drawMs", "frames")}  ${painter instanceof GlPainter ? `GPU ${painter.calls}` : "canvas"}`,
+      `${innerWidth}×${innerHeight} вид ${Math.round(globalThis.visualViewport?.height ?? 0)} весь ${whole.offsetHeight} экран ${screen.height} поля ${inset("Top")}/${inset("Bottom")} ×${devicePixelRatio}`,
+    ].join("\n")
+    this.begin()
+  }
+
+  end() {
+    clearInterval(this.timer)
+    this.box.remove()
+  }
+}
+
 const hasFingers = matchMedia("(pointer: coarse)").matches || wanted.has("fingers")
+/// Whether the page was opened from the home screen of an iPhone, which has a mistake there: see index.html.
+const isAtHome = navigator.standalone === true || wanted.has("home")
+const whole = document.createElement("div")
+whole.id = "whole"
+document.body.append(whole)
+document.documentElement.classList.toggle("is-home", isAtHome)
 
 function size() {
   const view = globalThis.visualViewport
   const style = getComputedStyle(document.body)
   const inset = (side) => parseFloat(style[`padding${side}`]) || 0
-  const isWritten = view && innerHeight - view.height * view.scale > 120
+  // The status bar is less than 70 points high, and a keyboard more than 120.
+  const usual = isAtHome ? Math.max(innerHeight, whole.offsetHeight - 70) : innerHeight
+  const isWritten = view && usual - view.height * view.scale > 120
   // The bar at the foot of a phone is under the keyboard while that is there.
   const width = innerWidth - inset("Left") - inset("Right")
-  const height = (view ? view.height : innerHeight) - inset("Top") - (isWritten ? 0 : inset("Bottom"))
+  const high = isAtHome && !isWritten ? Math.max(view?.height ?? 0, whole.offsetHeight) : view ? view.height : innerHeight
+  const height = high - inset("Top") - (isWritten ? 0 : inset("Bottom"))
   const dense = Number(wanted.get("dense")) || devicePixelRatio || 1
   return { width: Math.round(width * dense), height: Math.round(height * dense), dense, scale: Math.round(1000 * dense * Math.min(hasFingers ? LARGER : 1, width / LEAST_WIDTH)) }
 }
@@ -365,8 +469,22 @@ async function begin() {
   pictures = new Pictures(engine, (id, isGood) => {
     batch.numbers(event.PICTURE, id, isGood ? 1 : 0)
     kick()
+  }, () => {
+    isDirty = true
+    draw()
   })
-  painter = new Painter(canvas, texts, pictures)
+  // The emoji of Telegram's site may be shown, but the browser doesn't let the graphics processor have them, so only a device
+  // with drawings of its own that need no others is drawn by it. `?gl` and `?canvas` are for whoever compares the two.
+  if (wanted.has("gl")) texts.shelf.isNeeded = false
+  const isRefused = (await store?.plain("painter").catch(() => null))?.[0] === 1
+  const isFast = !texts.shelf.isNeeded && !wanted.has("canvas") && !isRefused && GlPainter.isGood(texts)
+  painter = (isFast && GlPainter.over(canvas, texts, pictures)) || new Painter(canvas, texts, pictures)
+  pictures.isRaw = painter instanceof GlPainter
+  painter.onrestored = () => {
+    isDirty = true
+    draw()
+  }
+  painter.onlost = mournGraphics
   files = new Files(batch, kick)
   sound = new Sound(engine, files, batch, kick)
   films = new Films(batch, kick, pictures, () => {
@@ -435,6 +553,7 @@ function listen() {
     else if (Date.now() - hiddenAt > 5000) batch.event(event.NETWORK)
     tell(event.FOCUSED, document.hidden ? 0 : 1)
     if (!document.hidden) {
+      mournGraphics()
       isDirty = true
       draw()
     }
@@ -474,4 +593,4 @@ begin().catch((error) => {
 })
 
 // For looking into it by hand and for tests.
-globalThis.rattlegram = { counts, batch, step, texts, get net() { return net }, get pictures() { return pictures }, get hand() { return hand }, get frame() { return frame } }
+globalThis.rattlegram = { counts, batch, step, texts, get net() { return net }, get pictures() { return pictures }, get hand() { return hand }, get frame() { return frame }, get ground() { return ground }, get painter() { return painter } }

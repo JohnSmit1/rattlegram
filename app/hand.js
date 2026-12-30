@@ -181,6 +181,8 @@ export class Hand {
       this.#leave(at)
     }
     this.say()
+    // Nothing else may ask for the frames in which it goes on.
+    if (this.fling) this.say(true)
   }
 
   /// A finger that has gone is over nothing any more. What it lit fades a moment later.
@@ -200,6 +202,7 @@ export class Hand {
   /// What was thrown goes on by itself. Tells whether it still does.
   tick(now) {
     const { fling } = this
+    this.thrown = 0
     if (!fling) return false
     const passed = Math.min(now - fling.last, 50)
     if (passed <= 0) return true
@@ -212,6 +215,7 @@ export class Hand {
     fling.speed *= slowed
     if (Math.abs(fling.speed) < 0.018 * this.#scale) this.fling = null
     if (by) this.batch.numbers(event.PAN, ...fling.place, by)
+    this.thrown = by
     return true
   }
 

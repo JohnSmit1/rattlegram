@@ -517,26 +517,45 @@ export class Texts {
     for (const line of lines) {
       const foot = y + Math.round(line.top + base)
       for (const run of line.runs) {
-        const { kind, bits, font } = run.piece
+        const { kind } = run.piece
         if (kind === "emoji") {
           this.#drawEmoji(context, own, run, x, foot, color)
           continue
         }
         if (kind !== "text") continue
-        context.fillStyle = css(bits & LINK ? linkColor : color)
-        context.font = font
-        const lift = bits & HIGH ? UP : bits & LOW ? DOWN : 0
-        context.fillText(run.text, x + run.x, foot - own.size * LIFTED * lift)
-        const thick = Math.max(1, Math.round(own.size / 14))
-        if (bits & UNDERLINED) context.fillRect(x + run.x, foot + thick * 2, run.width, thick)
-        if (bits & STRUCK) context.fillRect(x + run.x, foot - Math.round(own.size * 0.28), run.width, thick)
+        context.fillStyle = css(run.piece.bits & LINK ? linkColor : color)
+        this.write(context, own, run, x + run.x, foot)
       }
     }
   }
 
+  /// The letters of a run in the canvas's own colour.
+  write(context, own, run, x, foot) {
+    const { bits, font } = run.piece
+    context.font = font
+    const lift = bits & HIGH ? UP : bits & LOW ? DOWN : 0
+    context.fillText(run.text, x, foot - own.size * LIFTED * lift)
+    const thick = Math.max(1, Math.round(own.size / 14))
+    if (bits & UNDERLINED) context.fillRect(x, foot + thick * 2, run.width, thick)
+    if (bits & STRUCK) context.fillRect(x, foot - Math.round(own.size * 0.28), run.width, thick)
+  }
+
   #drawEmoji(context, own, run, x, foot, color) {
-    const side = Math.round(own.size * EMOJI_SIDE)
-    const left = x + run.x, top = foot - Math.round(own.size * EMOJI_SIDE * 0.8)
+    const { side, left, top } = this.boxOf(own, run, x, foot)
+    this.writeEmoji(context, own, run, left, top, side, color)
+  }
+
+  /// Where an emoji of a line stands, and how large it is.
+  boxOf(own, run, x, foot) {
+    return { side: Math.round(own.size * EMOJI_SIDE), left: x + run.x, top: foot - Math.round(own.size * EMOJI_SIDE * 0.8) }
+  }
+
+  /// Whether an emoji is drawn by a picture that has come, and not by the phone's own.
+  hasPicture(emoji, side) {
+    return this.shelf.of(emoji, side) !== null
+  }
+
+  writeEmoji(context, own, run, left, top, side, color) {
     const picture = this.shelf.of(run.piece.text, side)
     if (picture) return context.drawImage(picture, Math.round(left), top, side, side)
     const { size, down } = this.#emojiShape()
