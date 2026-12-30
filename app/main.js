@@ -5,6 +5,7 @@ import { Files } from "./files.js"
 import { Films } from "./films.js"
 import { Hand } from "./hand.js"
 import { Net, Pretend } from "./net.js"
+import { Notices } from "./notices.js"
 import { Painter } from "./paint.js"
 import { Pictures } from "./pictures.js"
 import { Sound } from "./sound.js"
@@ -27,7 +28,7 @@ const texts = new Texts(() => {
   isDirty = true
   draw()
 })
-let engine, store, net, pictures, painter, sound, films, files, hand
+let engine, store, net, pictures, painter, sound, films, files, hand, notices
 
 let frame = null, ground = null
 let isMoving = false, isDirty = false, isKicked = false, isStepping = false, isDrawing = false, isStarted = false
@@ -154,7 +155,14 @@ const orders = {
     const address = r.restText()
     if (/^(https?|mailto|tel):/i.test(address)) window.open(address, "_blank", "noopener")
   },
-  [command.NOTIFY]: () => sound.ring(),
+  [command.NOTIFY]: (r) => {
+    r.u64()
+    const note = { title: r.text(), body: r.text(), isSilent: r.u32() !== 0, user: String(r.u64()), peer: String(r.u64()), id: r.u32() }
+    notices.tell(note).catch((error) => console.error(error))
+  },
+  [command.PUSH]: (r) => notices.turn(r.u32() !== 0).catch((error) => console.error(error)),
+  [command.PUSH_LOOK]: (r) => notices.look(r.u32() !== 0, r.restText()).catch((error) => console.error(error)),
+  [command.PUSH_FACE]: (r) => notices.face(r.u64(), r.u64(), r.u64(), r.rest().slice()).catch((error) => console.error(error)),
   [command.UNREAD]: (r) => {
     const count = r.u32()
     document.title = count ? `(${count}) Rattlegram` : "Rattlegram"
@@ -376,8 +384,10 @@ async function begin() {
   } else {
     net = new Net(engine, batch, kick, Boolean(settings.isTest))
   }
+  notices = new Notices({ store, batch, step, sound, push: settings.push, hasFingers })
   await init(server)
   listen()
+  notices.begin().catch((error) => console.error(error))
   document.body.classList.add("is-here")
 }
 
