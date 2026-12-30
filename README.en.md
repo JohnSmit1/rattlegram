@@ -81,7 +81,7 @@ The client finds new versions by itself and installs them when you press the but
 
 ## Privacy
 
-- Rattlegram has no servers of its own. The client talks to Telegram directly and sends no statistics anywhere.
+- The client talks to Telegram directly and sends no statistics anywhere. Only the notifications of a closed web page pass a server of ours, which signs them and can't read them: their text is encrypted for your device.
 - The session stays on your computer, encrypted by Windows. A passcode can be put on top.
 - Updates come from this page. Each is signed with the author's key, and the client refuses a file with any other signature.
 - YouTube and large videos need the open module [yt-dlp](https://github.com/yt-dlp/yt-dlp). The client asks before it loads it, and checks its hash.
