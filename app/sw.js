@@ -1,7 +1,7 @@
 // Keeps the page on the phone, so that it opens at once and without the net. A new one is loaded while the old one is used,
 // and shows at the next start. web/build.py writes what it is known by and its files.
 
-const NAME = "page-9b8ac3ce2624"
+const NAME = "page-818424188c79"
 const FILES = ["engine.js", "engine.wasm", "files.js", "films.js", "hand.js", "icon-180.png", "icon-192.png", "icon-512.png", "icon-mask.png", "index.html", "main.js", "manifest.webmanifest", "mic.js", "net.js", "paint.js", "pictures.js", "settings.js", "signs.ttf", "sound.js", "store.js", "text.js", "wire.js"]
 
 self.addEventListener("install", (e) => {

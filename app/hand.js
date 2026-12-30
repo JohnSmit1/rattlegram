@@ -4,10 +4,12 @@ import { event } from "./wire.js"
 
 const MOVE = 0, DOWN = 1, UP = 2, LEAVE = 3, RIGHT_DOWN = 4, DOUBLE = 5
 const SHIFT = 1, CTRL = 2, ALT = 4
-const KEY = { BACK: 8, ENTER: 13, ESCAPE: 27, GO_BACK: 0xa6 }
+const KEY = { BACK: 8, ENTER: 13, ESCAPE: 27 }
 
-/// In points: so far a finger may go before it isn't a tap, and so near the left edge a swipe goes back.
-const SLOP = 8, EDGE = 22, BACK_AFTER = 64
+/// In points: so far a finger may go before it isn't a tap.
+const SLOP = 8
+/// Kinds of keyboards, as core/src/ui/phone.rs has them.
+const NONE = 0, MESSAGE = 1, NUMBER = 3
 const HOLD_MS = 430, DOUBLE_MS = 300, DOUBLE_NEAR = 28
 /// How much of its speed what was thrown keeps after each millisecond, as on an iPhone.
 const KEEPS = 0.998
@@ -24,6 +26,11 @@ export class Hand {
     this.fling = null
     this.tapped = null
     this.caret = null
+    this.keys = NONE
+    /// Whether the core says itself when the keyboard is wanted.
+    this.isTold = false
+    /// Between these heights a finger moves what is there every way, and nothing scrolls.
+    this.grab = [0, 0]
     this.#listenTouch()
     this.#listenMouse()
     this.#listenKeys()
@@ -84,7 +91,7 @@ export class Hand {
     this.fling = null
     this.touch = {
       id: e.identifier, start: at, at, kind: wasFlying ? "stopped" : "tap", begun: now,
-      moves: [[now, at[1]]], isAtEdge: e.clientX - this.canvas.getBoundingClientRect().left < EDGE,
+      moves: [[now, at[1]]],
     }
     const touch = this.touch
     // What is under the finger lights up, but not when it only begins to scroll.
@@ -93,14 +100,19 @@ export class Hand {
       this.#pointer(MOVE, touch.start)
       this.say()
     }, 60)
-    touch.hold = setTimeout(() => {
+    const began = performance.now()
+    const hold = (due) => {
       if (this.touch !== touch || (touch.kind !== "tap" && touch.kind !== "stopped")) return
+      // While the page was busy the finger may have gone, and its event waits behind this one.
+      const now = performance.now()
+      if (now - began > due + 40) return void (touch.hold = setTimeout(() => hold(now - began + 60), 60))
       touch.kind = "held"
       navigator.vibrate?.(8)
       this.#pointer(MOVE, touch.start)
       this.#pointer(RIGHT_DOWN, touch.start)
       this.say()
-    }, HOLD_MS)
+    }
+    touch.hold = setTimeout(() => hold(HOLD_MS), HOLD_MS)
   }
 
   #touchMove(e) {
@@ -111,8 +123,9 @@ export class Hand {
       if (Math.hypot(dx, dy) < SLOP * scale) return
       clearTimeout(touch.light)
       clearTimeout(touch.hold)
-      if (Math.abs(dx) > Math.abs(dy) * 1.2) {
-        touch.kind = touch.isAtEdge && dx > 0 ? "back" : "drag"
+      const isGrabbed = touch.start[1] >= this.grab[0] && touch.start[1] < this.grab[1]
+      if (isGrabbed || Math.abs(dx) > Math.abs(dy) * 1.2) {
+        touch.kind = "drag"
       } else {
         touch.kind = "scroll"
         // The slop isn't made up for at once, or what is scrolled would jump.
@@ -145,10 +158,8 @@ export class Hand {
     clearTimeout(touch.hold)
     const at = this.#place(e), now = performance.now(), scale = this.#scale
     if (touch.kind === "drag") {
-      this.#pointer(UP, at)
+      this.#pointer(isCancelled ? LEAVE : UP, at)
       this.#leave(at)
-    } else if (touch.kind === "back") {
-      if (!isCancelled && at[0] - touch.start[0] > BACK_AFTER * scale) this.#key(KEY.GO_BACK)
     } else if (touch.kind === "scroll") {
       const [first, last] = [touch.moves[0], touch.moves[touch.moves.length - 1]]
       const passed = last[0] - first[0]
@@ -320,6 +331,7 @@ export class Hand {
 
   /// The keyboard comes up when a field was touched, and goes when nothing is written in any more.
   #followField([x, y]) {
+    if (this.isTold) return
     const { caret, field } = this
     const scale = this.#scale
     if (!caret) {
@@ -333,11 +345,22 @@ export class Hand {
     }
   }
 
+  /// The core wants the keyboard for a kind of field, or wants it gone. It says so while the finger is still known.
+  setKeys(what) {
+    this.isTold = true
+    this.keys = what
+    if (what === NONE) return this.field.blur()
+    this.field.inputMode = what === NUMBER ? "tel" : "text"
+    this.field.enterKeyHint = what === MESSAGE ? "enter" : "go"
+    this.#refill()
+    this.field.focus({ preventScroll: true })
+  }
+
   /// Where typing goes, or nowhere with no height.
   setCaret(x, y, height) {
     this.caret = height > 0 ? { x, y, height } : null
     if (!this.caret) {
-      if (this.isOpen) this.field.blur()
+      if (this.isOpen && !this.isTold) this.field.blur()
       return
     }
     const scale = this.#scale
@@ -373,7 +396,8 @@ export class Hand {
     for (let i = 0; i < gone; i++) batch.numbers(event.KEY, KEY.BACK, 0)
     const lines = now.slice(same).split("\n")
     lines.forEach((line, i) => {
-      if (i) batch.numbers(event.KEY, KEY.ENTER, SHIFT)
+      // In a message it begins a line, which the button sends. In another field it says that this is all.
+      if (i) batch.numbers(event.KEY, KEY.ENTER, this.keys === MESSAGE || !this.isTold ? SHIFT : 0)
       if (line) batch.event(event.TEXT, (out) => out.raw(new TextEncoder().encode(line)))
     })
     this.known = now

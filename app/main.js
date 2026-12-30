@@ -14,8 +14,8 @@ import { Batch, Reader, Writer, command, event } from "./wire.js"
 
 const FLAG_TEST = 1, FLAG_DARK = 2, FLAG_SERVER = 4, FLAG_STILL = 8, FLAG_ASKS = 32, FLAG_RUSSIAN = 64, FLAG_PAGE = 128, FLAG_FINGERS = 256
 const AWAY_HIDDEN = 4
-/// The narrowest that the client is drawn for, in points.
-const LEAST_WIDTH = 380
+/// How much larger all is for fingers than for a mouse, and the narrowest screen that this has room on, in points.
+const LARGER = 1.15, LEAST_WIDTH = 330
 
 const wanted = new URLSearchParams(location.search)
 const settings = globalThis.RATTLEGRAM ?? {}
@@ -161,6 +161,8 @@ const orders = {
     if (count) navigator.setAppBadge?.(count).catch(() => {})
     else navigator.clearAppBadge?.().catch(() => {})
   },
+  [command.GRAB]: (r) => (hand.grab = [r.u32(), r.u32()]),
+  [command.KEYS]: (r) => hand.setKeys(r.u32()),
   [command.CARET]: (r) => hand.setCaret(r.i32(), r.i32(), r.i32()),
   [command.FILE_PART]: (r) => files.part(r.u64(), r.size(), r.u32() !== 0, r.text(), r.rest()),
   [command.OPEN_FILE]: (r) => files.open(r.u64()),
@@ -179,7 +181,7 @@ const orders = {
   },
   [command.READ_PART]: (r) => files.read(r.u64(), r.size(), r.u32(), r.u32() !== 0),
   [command.DETACH]: (r) => files.detach(r.u64()),
-  [command.CHOOSE_FILES]: () => files.choose(),
+  [command.CHOOSE_FILES]: (r) => files.choose(r.isDone ? 0 : r.u32()),
   [command.VIDEO_THUMB]: (r) => files.thumb(r.u64()),
   [command.WEIGH]: (r) => {
     const key = r.u64()
@@ -277,6 +279,8 @@ function obeyOne(kind, reader) {
   unknown.add(kind)
 }
 
+const hasFingers = matchMedia("(pointer: coarse)").matches || wanted.has("fingers")
+
 function size() {
   const view = globalThis.visualViewport
   const style = getComputedStyle(document.body)
@@ -286,7 +290,7 @@ function size() {
   const width = innerWidth - inset("Left") - inset("Right")
   const height = (view ? view.height : innerHeight) - inset("Top") - (isWritten ? 0 : inset("Bottom"))
   const dense = Number(wanted.get("dense")) || devicePixelRatio || 1
-  return { width: Math.round(width * dense), height: Math.round(height * dense), dense, scale: Math.round(1000 * dense * Math.min(1, width / LEAST_WIDTH)) }
+  return { width: Math.round(width * dense), height: Math.round(height * dense), dense, scale: Math.round(1000 * dense * Math.min(hasFingers ? LARGER : 1, width / LEAST_WIDTH)) }
 }
 
 function fit() {
@@ -382,7 +386,7 @@ async function init(server) {
   const likes = (what) => matchMedia(what).matches
   const languages = wanted.has("lang") ? [wanted.get("lang")] : (navigator.languages ?? [navigator.language])
   let flags = (settings.isTest ? FLAG_TEST : 0) | (server ? FLAG_SERVER : FLAG_ASKS) | FLAG_PAGE
-  if (likes("(pointer: coarse)") || wanted.has("fingers")) flags |= FLAG_FINGERS
+  if (hasFingers) flags |= FLAG_FINGERS
   if (likes("(prefers-color-scheme: dark)")) flags |= FLAG_DARK
   if (likes("(prefers-reduced-motion: reduce)")) flags |= FLAG_STILL
   if (languages.some((one) => /^(ru|uk|be|kk|ky|uz|tg|hy|az)\b/i.test(one))) flags |= FLAG_RUSSIAN

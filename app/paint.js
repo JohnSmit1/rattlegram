@@ -86,6 +86,8 @@ export class Painter {
     c.textBaseline = "alphabetic"
     let alpha = 1
     const fades = [], kept = []
+    /// How far what is drawn goes to the side: see `SHIFT`.
+    const moved = []
     let clips = 0
     let i = 0
     const n = frame.length
@@ -202,7 +204,7 @@ export class Painter {
           i += 1
           break
         case 18:
-          kept.push(this.#keep(x, y, w, h))
+          kept.push(this.#keep(x, y, w, h, moved))
           i += 5
           break
         case 19: {
@@ -257,6 +259,22 @@ export class Painter {
           i += 4 + count * 2
           break
         }
+        case 24:
+          c.save()
+          c.translate(x, y)
+          moved.push([x, y])
+          clips += 1
+          i += 3
+          break
+        case 25:
+          if (clips > 0) {
+            c.restore()
+            clips -= 1
+            moved.pop()
+          }
+          c.globalAlpha = alpha
+          i += 1
+          break
         case 23:
           this.#haze(x, y, w, h, frame, a, alpha)
           i += 20
@@ -307,14 +325,15 @@ export class Painter {
     c.closePath()
   }
 
-  #keep(x, y, w, h) {
+  #keep(x, y, w, h, moved) {
     if (w <= 0 || h <= 0) return null
     let canvas = this.spare
     this.spare = null
     if (!canvas || canvas.width < w || canvas.height < h) canvas = newCanvas(w, h)
     const to = canvas.getContext("2d")
     to.globalCompositeOperation = "copy"
-    to.drawImage(this.canvas, x, y, w, h, 0, 0, w, h)
+    const [dx, dy] = moved.reduce((sum, one) => [sum[0] + one[0], sum[1] + one[1]], [0, 0])
+    to.drawImage(this.canvas, x + dx, y + dy, w, h, 0, 0, w, h)
     return { x, y, canvas }
   }
 

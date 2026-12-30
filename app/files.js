@@ -85,7 +85,11 @@ export class Files {
     }
   }
 
-  choose() {
+  /// Any files, photos and videos, or what the camera takes now.
+  choose(kind) {
+    this.input.accept = kind ? "image/*,video/*" : ""
+    if (kind === 2) this.input.setAttribute("capture", "environment")
+    else this.input.removeAttribute("capture")
     this.input.click()
   }
 
