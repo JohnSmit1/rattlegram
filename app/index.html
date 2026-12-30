@@ -11,7 +11,6 @@
 <meta name="robots" content="noindex">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Rattlegram">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="manifest.webmanifest">
@@ -19,12 +18,18 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #191816; }
-  body { position: fixed; inset: 0; box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-  /* An iPhone tells a page that was opened from the home screen that it is lower than it is, by the height of the status bar:
-     WebKit's bugs 301108 and 313800. Only this unit knows better, and only what stands in the page's own flow reaches down there. */
-  .is-home { height: 100lvh; }
-  .is-home body { position: relative; inset: auto; height: 100lvh; }
+  body { position: fixed; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  /* An iPhone colours what is around the page like the fixed bar at its top, which is so wide and more than 10 pixels high. The
+     canvas hangs out of that bar and covers it, so it is only there to be asked. */
+  #top { position: fixed; top: 0; left: 0; right: 0; height: 12px; background: #191816; }
+  /* Whoever put the client on the home screen before 30 December 2026 has it under the status bar. There an iPhone tells the page that
+     it is lower than it is, by the height of that bar: WebKit's bugs 301108 and 313800. Only this unit knows better, and only what
+     stands in the page's own flow reaches down there. */
+  .is-under { height: 100lvh; }
+  .is-under body { position: relative; inset: auto; height: 100lvh; }
+  .is-under #top { position: static; height: auto; }
+  /* How much of the screen lies under the island, the round corners and the line at the foot. */
+  #rims { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   #whole { position: absolute; top: 0; width: 0; height: 100lvh; visibility: hidden; }
   #meter { position: fixed; left: 50%; top: env(safe-area-inset-top); transform: translateX(-50%); padding: 3px 8px; border-radius: 6px; background: #000c; color: #f0ede4;
     font: 11px/1.35 ui-monospace, monospace; text-align: center; white-space: pre; pointer-events: none; }
@@ -37,7 +42,8 @@
 </style>
 </head>
 <body>
-<canvas id="screen"></canvas>
+<header id="top"><canvas id="screen"></canvas></header>
+<div id="rims"></div>
 <p id="wait">Загружаю Rattlegram…</p>
 <script src="settings.js"></script>
 <script type="module" src="main.js"></script>

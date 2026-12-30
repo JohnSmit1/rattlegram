@@ -154,6 +154,11 @@ export class Files {
     this.kick()
   }
 
+  /// Whether something chosen here isn't sent yet, and would be lost with the page.
+  get isBusy() {
+    return this.sent.size > 0
+  }
+
   detach(key) {
     this.sent.delete(key)
   }

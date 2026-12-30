@@ -1,13 +1,19 @@
 // What the page leaves behind in the browser. It keeps the page on the phone, so that it opens at once and without the net: a
-// new one is loaded while the old one is used, and shows at the next start. And it shows the notifications, those that an open
+// new one is loaded while the old one is used, and shows once the page says that nobody would notice, or at the next start. And it shows the notifications, those that an open
 // page tells of and those that Telegram pushes when none is open. web/build.py writes what the page is known by and its files.
 
-const NAME = "page-53e13ed6aa99"
-const FILES = ["badge.png", "engine.js", "engine.wasm", "files.js", "films.js", "gl.js", "hand.js", "icon-180.png", "icon-192.png", "icon-512.png", "icon-mask.png", "index.html", "main.js", "manifest.webmanifest", "mic.js", "net.js", "notices.js", "paint.js", "pictures.js", "player.js", "settings.js", "signs.ttf", "sound.js", "store.js", "text.js", "wire.js"]
+const NAME = "page-bb280a3d7ea4"
+const FILES = ["badge.png", "engine.js", "engine.wasm", "files.js", "films.js", "gl.js", "hand.js", "icon-180.png", "icon-192.png", "icon-512.png", "icon-mask.png", "index.html", "main.js", "manifest.webmanifest", "mic.js", "net.js", "notices.js", "paint.js", "photo.js", "pictures.js", "player.js", "settings.js", "signs.ttf", "sound.js", "store.js", "text.js", "wire.js"]
 
 self.addEventListener("install", (e) => {
   // Past the browser's own cache, which may still have those of the last page.
-  const all = async () => (await caches.open(NAME)).addAll(["./", ...FILES].map((file) => new Request(file, { cache: "reload" })))
+  const all = async () => {
+    await (await caches.open(NAME)).addAll(["./", ...FILES].map((file) => new Request(file, { cache: "reload" })))
+    // The pages before 31 December 2026 don't ask for the new one, so it doesn't wait for them.
+    const [before] = (await caches.keys()).filter((name) => name.startsWith("page-") && name !== NAME)
+    const main = before && (await (await caches.open(before)).match("main.js"))
+    if (main && !(await main.text()).includes("isWanted")) await self.skipWaiting()
+  }
   e.waitUntil(all())
 })
 
@@ -149,6 +155,7 @@ async function face(user, peer, title) {
 
 self.addEventListener("message", (e) => {
   if (e.data?.note) e.waitUntil(show(e.data.note))
+  if (e.data?.isWanted) self.skipWaiting()
 })
 
 self.addEventListener("notificationclick", (e) => {

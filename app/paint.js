@@ -77,17 +77,17 @@ export class Painter {
   }
 
   /// Draws a frame. `ground` takes the place of its first list of loose signs, if there is one.
-  draw(frame, ground) {
+  draw(frame, ground, origin = [0, 0]) {
     const c = this.context
     const { texts, pictures } = this
     this.turn += 1
-    c.setTransform(1, 0, 0, 1, 0, 0)
+    c.setTransform(1, 0, 0, 1, ...origin)
     c.globalAlpha = 1
     c.textBaseline = "alphabetic"
     let alpha = 1
     const fades = [], kept = []
     /// How far what is drawn goes to the side: see `SHIFT`.
-    const moved = []
+    const moved = [origin]
     let clips = 0
     let i = 0
     const n = frame.length

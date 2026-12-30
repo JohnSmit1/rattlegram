@@ -129,6 +129,11 @@ export class Sound {
     this.files.delete(key)
   }
 
+  /// Whether somebody speaks or listens now.
+  get isBusy() {
+    return Boolean(this.recording) || Boolean(this.audio && !this.audio.paused && !this.audio.ended)
+  }
+
   // The microphone.
 
   record(action) {

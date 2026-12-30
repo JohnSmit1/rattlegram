@@ -13,6 +13,8 @@ const NONE = 0, MESSAGE = 1, NUMBER = 3
 const HOLD_MS = 430, DOUBLE_MS = 300, DOUBLE_NEAR = 28
 /// How much of its speed what was thrown keeps after each millisecond, as on an iPhone.
 const KEEPS = 0.998
+/// How what is under a finger moves: see `pan` in core/src/bridge.rs.
+const HELD = 0, THROWN = 1, LEFT = 2
 /// What is always before the caret in the hidden field, so that deleting is noticed in an empty one too.
 const FILL = "\n\n\n\n"
 
@@ -29,6 +31,8 @@ export class Hand {
     this.keys = NONE
     /// Whether the core says itself when the keyboard is wanted.
     this.isTold = false
+    /// Where the core's part of the canvas begins: see `RIMS`.
+    this.origin = [0, 0]
     /// Between these heights a finger moves what is there every way, and nothing scrolls.
     this.grab = [0, 0]
     this.#listenTouch()
@@ -41,13 +45,19 @@ export class Hand {
     return document.activeElement === this.field
   }
 
+  /// Whether the user is at something that a new start would take away.
+  get isBusy() {
+    return this.touch !== null || this.fling !== null || this.isOpen || this.known !== FILL
+  }
+
   get #scale() {
     return this.canvas.width / this.canvas.clientWidth
   }
 
   #place(e) {
     const area = this.canvas.getBoundingClientRect()
-    return [Math.round((e.clientX - area.left) * this.#scale), Math.round((e.clientY - area.top) * this.#scale)]
+    const [left, top] = this.origin
+    return [Math.round((e.clientX - area.left) * this.#scale) - left, Math.round((e.clientY - area.top) * this.#scale) - top]
   }
 
   #pointer(action, [x, y], keys = 0) {
@@ -159,8 +169,9 @@ export class Hand {
     const at = this.#place(e), now = performance.now(), scale = this.#scale
     if (touch.kind === "drag") {
       this.#pointer(isCancelled ? LEAVE : UP, at)
-      this.#leave(at)
+      if (!isCancelled) this.#pointer(LEAVE, at)
     } else if (touch.kind === "scroll") {
+      this.batch.numbers(event.PAN, ...touch.start, 0, LEFT)
       const [first, last] = [touch.moves[0], touch.moves[touch.moves.length - 1]]
       const passed = last[0] - first[0]
       const speed = passed > 0 && now - last[0] < 60 ? (last[1] - first[1]) / passed : 0
@@ -195,7 +206,7 @@ export class Hand {
   }
 
   #pan([x, y], by) {
-    this.batch.numbers(event.PAN, x, y, by)
+    this.batch.numbers(event.PAN, x, y, by, HELD)
     this.say(true)
   }
 
@@ -214,7 +225,7 @@ export class Hand {
     fling.rest = way - by
     fling.speed *= slowed
     if (Math.abs(fling.speed) < 0.018 * this.#scale) this.fling = null
-    if (by) this.batch.numbers(event.PAN, ...fling.place, by)
+    if (by) this.batch.numbers(event.PAN, ...fling.place, by, THROWN)
     this.thrown = by
     return true
   }
@@ -369,6 +380,8 @@ export class Hand {
     }
     const scale = this.#scale
     const area = this.canvas.getBoundingClientRect()
+    x += this.origin[0]
+    y += this.origin[1]
     // An iPhone pushes the page up to show a field that its keyboard would cover, so the hidden one stays above that.
     const top = matchMedia("(pointer: coarse)").matches ? Math.min(y / scale, 180) : y / scale
     this.field.style.transform = `translate(${area.left + x / scale}px, ${area.top + top}px)`

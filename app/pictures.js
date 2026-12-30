@@ -1,5 +1,6 @@
 // The pictures that the core names by numbers: photos and faces, moving stickers, and the frames of films.
 
+import { photoOf } from "./photo.js"
 import { css } from "./text.js"
 
 /// Moving stickers are drawn so often, and no longer than this at once, so that a scroll stays smooth.
@@ -7,8 +8,6 @@ const FRAMES_A_SECOND = 30
 const MOST_AT_ONCE_MS = 7
 /// The frames of small ones are kept, up to so many bytes for one and for all, and then cost nothing any more.
 const MOST_KEPT = 3 << 20, MOST_KEPT_IN_ALL = 48 << 20
-/// Pictures much larger than what they are shown at are made smaller once.
-const WORTH = 1.4
 
 const isPacked = (bytes) => bytes[0] === 0x1f && bytes[1] === 0x8b
 const isWebm = (bytes) => bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
@@ -68,6 +67,7 @@ export class Pictures {
   /// The thread that draws moving stickers. A page that may have none draws them itself.
   #hire() {
     this.opening = new Map()
+    this.photos = new Map()
     try {
       this.player = new Worker("player.js", { type: "module" })
     } catch {
@@ -77,12 +77,18 @@ export class Pictures {
     this.player.onmessage = ({ data }) => this.#played(data)
     this.player.onerror = () => {
       this.player = null
+      for (const done of this.photos.values()) done(null)
+      this.photos.clear()
       for (const [id, one] of this.opening) this.#openDrawing(id, one.width, one.height, one.bytes, one.isStill, one.isOnce)
       this.opening.clear()
     }
   }
 
-  #played({ id, drawing, frames, rate, frame, pixels, isBad }) {
+  #played({ id, drawing, frames, rate, frame, pixels, isBad, asked, photo }) {
+    if (asked) {
+      this.photos.get(asked)?.(photo)
+      return void this.photos.delete(asked)
+    }
     if (pixels === undefined) {
       const one = this.opening.get(id)
       this.opening.delete(id)
@@ -154,25 +160,20 @@ export class Pictures {
     this.openBlob(id, width, height, new Blob([bytes]))
   }
 
+  /// In the other thread if there is one, since a large photo takes longer than a frame of the screen.
+  async #photo(blob, width, height) {
+    if (!this.player) return photoOf(blob, width, height)
+    const asked = ++this.last
+    const photo = new Promise((done) => this.photos.set(asked, done))
+    this.player.postMessage({ order: "photo", asked, blob, width, height })
+    // Nothing comes from a thread that is no more.
+    return (await photo) ?? photoOf(blob, width, height)
+  }
+
   async openBlob(id, width, height, blob) {
     const order = ++this.last
     this.orders.set(id, order)
-    let bitmap = null
-    try {
-      bitmap = await createImageBitmap(blob, { premultiplyAlpha: "premultiply" })
-      const times = Math.max(width / bitmap.width, height / bitmap.height)
-      if (times * WORTH < 1 && globalThis.OffscreenCanvas) {
-        const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * times)), Math.max(1, Math.round(bitmap.height * times)))
-        const to = canvas.getContext("2d")
-        to.imageSmoothingQuality = "high"
-        to.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-        bitmap.close()
-        bitmap = canvas.transferToImageBitmap()
-      }
-    } catch {
-      bitmap?.close()
-      bitmap = null
-    }
+    const bitmap = await this.#photo(blob, width, height)
     // It may have been let go of, or ordered anew.
     if (this.orders.get(id) !== order) return bitmap?.close()
     this.orders.delete(id)

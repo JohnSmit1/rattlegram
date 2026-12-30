@@ -6,7 +6,7 @@ import { Films } from "./films.js"
 import { Hand } from "./hand.js"
 import { Net, Pretend } from "./net.js"
 import { Notices } from "./notices.js"
-import { GlPainter } from "./gl.js"
+import { GlPainter, lengthOf } from "./gl.js"
 import { Painter } from "./paint.js"
 import { Pictures } from "./pictures.js"
 import { Sound } from "./sound.js"
@@ -89,7 +89,7 @@ function show(now) {
     isDirty = false
     pictures.seen.clear()
     try {
-      painter.draw(frame, ground)
+      painter.draw(frame, ground, origin)
     } catch (error) {
       failedToDraw(error)
     }
@@ -100,6 +100,47 @@ function show(now) {
     counts.worstMs = Math.max(counts.worstMs, took)
   }
   if ((isMoving || hand.fling || pictures.isMoving) && !document.hidden) draw()
+  if (!isMoving && frame !== colored) colorTop()
+}
+
+/// The phone's own bar over the page, and the browser's, have the colour of what the core has drawn at the top.
+let colored = null, topColor = ""
+function colorTop() {
+  colored = frame
+  const [left, top] = origin, wide = canvas.width
+  let color = null, dx = left, dy = top, alpha = 1
+  const moved = [], fades = []
+  for (let i = 0; i < frame.length; ) {
+    const kind = frame[i]
+    if (kind === 24 || kind === 4) {
+      moved.push([dx, dy])
+      if (kind === 24) [dx, dy] = [dx + (frame[i + 1] | 0), dy + (frame[i + 2] | 0)]
+    } else if (kind === 5 || kind === 25) {
+      ;[dx, dy] = moved.pop() ?? [left, top]
+    } else if (kind === 8) {
+      fades.push(alpha)
+      alpha *= frame[i + 1] / 255
+    } else if (kind === 9) {
+      alpha = fades.pop() ?? 1
+    } else if (kind === 1 || kind === 6 || kind === 10) {
+      const x = (frame[i + 1] | 0) + dx, y = (frame[i + 2] | 0) + dy
+      if (x <= 0 && y <= 0 && x + (frame[i + 3] | 0) >= wide && y + (frame[i + 4] | 0) > 0) color = over(color, frame[i + (kind === 10 ? 5 : 6)], alpha)
+    }
+    const size = lengthOf(frame, i)
+    if (!size) return
+    i += size
+  }
+  const css = color && `rgb(${color.map(Math.round).join(" ")})`
+  if (!css || css === topColor) return
+  topColor = css
+  document.getElementById("top").style.background = document.documentElement.style.background = document.body.style.background = css
+  document.querySelector("meta[name=theme-color]").content = css
+}
+
+/// A colour of the core's over another one.
+function over(under, color, alpha) {
+  const much = ((color >>> 24) / 255) * alpha, parts = [color >>> 16 & 255, color >>> 8 & 255, color & 255]
+  return under ? parts.map((one, i) => one * much + under[i] * (1 - much)) : parts
 }
 
 /// A phone takes the graphics from a page that is away, and gives them back. If it doesn't, only a new start does.
@@ -115,9 +156,6 @@ function failedToDraw(error) {
   setTimeout(() => location.reload(), 300)
 }
 
-/// How many numbers each shape of a frame has, as gl.js reads them. Those that have lists are 0.
-const SIZES = [0, 7, 6, 7, 5, 1, 8, 8, 2, 1, 7, 7, 15, 7, 0, 0, 11, 1, 5, 6, 9, 10, 0, 20, 3, 1]
-
 /// Whether two frames show the same, but for the snow, which never rests.
 function looksLike(one, other) {
   if (one === other) return true
@@ -131,7 +169,7 @@ function looksLike(one, other) {
       j += 8 + other[j + 7] * 2
       continue
     }
-    const size = kind === 14 ? 8 + one[i + 7] * 2 : kind === 22 ? 4 + one[i + 3] * 2 : SIZES[kind]
+    const size = lengthOf(one, i)
     if (!size) return false
     for (let k = 1; k < size; k++) if (one[i + k] !== other[j + k]) return false
     i += size
@@ -223,6 +261,8 @@ const orders = {
     if (count) navigator.setAppBadge?.(count).catch(() => {})
     else navigator.clearAppBadge?.().catch(() => {})
   },
+  [command.WARM]: (r) => painter.warm?.(new Uint32Array(r.rest().slice().buffer)),
+  [command.HALT]: () => (hand.fling = null),
   [command.GRAB]: (r) => (hand.grab = [r.u32(), r.u32()]),
   [command.KEYS]: (r) => hand.setKeys(r.u32()),
   [command.CARET]: (r) => hand.setCaret(r.i32(), r.i32(), r.i32()),
@@ -367,11 +407,10 @@ class Meter {
     const { was, gaps } = this, passed = performance.now() - was.at
     const mean = (time, count) => ((counts[time] - was[time]) / Math.max(1, counts[count] - was[count])).toFixed(1)
     const middle = gaps.sort((a, b) => a - b)[gaps.length >> 1] ?? 0
-    const inset = (side) => parseFloat(getComputedStyle(document.body)[`padding${side}`]) || 0
     this.box.textContent = [
       `${Math.round(((counts.frames - was.frames) / passed) * 1000)} к/с  кадр ${middle.toFixed(0)} мс, худший ${(gaps.at(-1) ?? 0).toFixed(0)}`,
       `логика ${mean("stepMs", "steps")}  рисование ${mean("drawMs", "frames")}  ${painter instanceof GlPainter ? `GPU ${painter.calls}` : "canvas"}`,
-      `${innerWidth}×${innerHeight} вид ${Math.round(globalThis.visualViewport?.height ?? 0)} весь ${whole.offsetHeight} экран ${screen.height} поля ${inset("Top")}/${inset("Bottom")} ×${devicePixelRatio}`,
+      `${innerWidth}×${innerHeight} вид ${Math.round(globalThis.visualViewport?.height ?? 0)} весь ${whole.offsetHeight} экран ${screen.height} поля ${insets().map(Math.round).join(" ")} ×${devicePixelRatio}`,
     ].join("\n")
     this.begin()
   }
@@ -383,40 +422,55 @@ class Meter {
 }
 
 const hasFingers = matchMedia("(pointer: coarse)").matches || wanted.has("fingers")
-/// Whether the page was opened from the home screen of an iPhone, which has a mistake there: see index.html.
-const isAtHome = navigator.standalone === true || wanted.has("home")
 const whole = document.createElement("div")
 whole.id = "whole"
 document.body.append(whole)
-document.documentElement.classList.toggle("is-home", isAtHome)
+/// How far the island, the round corners and the line at the foot reach into the page: from the left, the top, the right and below.
+const insets = () => {
+  const style = getComputedStyle(document.getElementById("rims"))
+  return ["Left", "Top", "Right", "Bottom"].map((side) => parseFloat(style[`padding${side}`]) || 0)
+}
+/// Whether the page was opened from the home screen of an iPhone, and lies under its status bar: see index.html.
+let isUnder = false
+/// Where the core's part of the canvas begins, in pixels. Around it only what is plain goes on: see `event.RIMS`.
+let origin = [0, 0]
+let told = ""
 
 function size() {
   const view = globalThis.visualViewport
-  const style = getComputedStyle(document.body)
-  const inset = (side) => parseFloat(style[`padding${side}`]) || 0
+  const rims = insets()
+  const isHome = navigator.standalone === true || wanted.has("home")
+  // On its side the phone shows no status bar, and there is no mistake either.
+  if (isUnder !== (isHome && rims[1] > 0)) document.documentElement.classList.toggle("is-under", (isUnder = !isUnder))
   // The status bar is less than 70 points high, and a keyboard more than 120.
-  const usual = isAtHome ? Math.max(innerHeight, whole.offsetHeight - 70) : innerHeight
+  const usual = isUnder ? Math.max(innerHeight, whole.offsetHeight - 70) : innerHeight
   const isWritten = view && usual - view.height * view.scale > 120
   // The bar at the foot of a phone is under the keyboard while that is there.
-  const width = innerWidth - inset("Left") - inset("Right")
-  const high = isAtHome && !isWritten ? Math.max(view?.height ?? 0, whole.offsetHeight) : view ? view.height : innerHeight
-  const height = high - inset("Top") - (isWritten ? 0 : inset("Bottom"))
+  if (isWritten) rims[3] = 0
+  const width = innerWidth - rims[0] - rims[2]
+  const high = isUnder && !isWritten ? Math.max(view?.height ?? 0, whole.offsetHeight) : view ? view.height : innerHeight
   const dense = Number(wanted.get("dense")) || devicePixelRatio || 1
-  return { width: Math.round(width * dense), height: Math.round(height * dense), dense, scale: Math.round(1000 * dense * Math.min(hasFingers ? LARGER : 1, width / LEAST_WIDTH)) }
+  const screen_ = [Math.round(innerWidth * dense), Math.round(high * dense)], around = rims.map((rim) => Math.round(rim * dense))
+  return { whole: screen_, rims: around, width: screen_[0] - around[0] - around[2], height: screen_[1] - around[1] - around[3], dense, scale: Math.round(1000 * dense * Math.min(hasFingers ? LARGER : 1, width / LEAST_WIDTH)) }
 }
 
 function fit() {
   const now = size()
-  if (canvas.width === now.width && canvas.height === now.height) return now
-  canvas.width = now.width
-  canvas.height = now.height
-  canvas.style.width = `${now.width / now.dense}px`
-  canvas.style.height = `${now.height / now.dense}px`
+  const as = [now.whole, now.rims].join(" ")
+  if (as === told) return now
+  told = as
+  const [wide, high] = now.whole
+  // Setting it empties the canvas even if nothing changes.
+  if (canvas.width !== wide || canvas.height !== high) [canvas.width, canvas.height] = [wide, high]
+  canvas.style.width = `${wide / now.dense}px`
+  canvas.style.height = `${high / now.dense}px`
+  origin = hand.origin = [now.rims[0], now.rims[1]]
   if (isStarted) {
     batch.numbers(event.RESIZED, now.width, now.height, now.scale)
+    batch.numbers(event.RIMS, ...now.rims)
     // At once, or an empty canvas shows for a moment.
     step()
-    if (frame) painter.draw(frame, ground)
+    if (frame) painter.draw(frame, ground, origin)
     isDirty = false
   }
   return now
@@ -510,7 +564,7 @@ async function begin() {
 }
 
 async function init(server) {
-  const { width, height, scale } = fit()
+  const { width, height, scale, rims } = fit()
   const likes = (what) => matchMedia(what).matches
   const languages = wanted.has("lang") ? [wanted.get("lang")] : (navigator.languages ?? [navigator.language])
   let flags = (settings.isTest ? FLAG_TEST : 0) | (server ? FLAG_SERVER : FLAG_ASKS) | FLAG_PAGE
@@ -527,6 +581,7 @@ async function init(server) {
     out.sized(saved).sized(random).sized(choices)
     if (server) out.raw([127, 0, 0, 1]).u32(443).raw(server)
   })
+  batch.numbers(event.RIMS, ...rims)
   batch.event(event.DOWNLOADS, (out) => out.text("").u32(0).u32(0))
   batch.numbers(event.FOCUSED, document.hasFocus() ? 1 : 0)
   isStarted = true
@@ -585,7 +640,43 @@ function failed(text, words = "Что-то сломалось. Обновите 
   globalThis.RATTLEGRAM_FAILED = text
 }
 
-if (settings.isKept && globalThis.isSecureContext) navigator.serviceWorker?.register("sw.js").catch((error) => console.error(error))
+/// A new version of the page is loaded while the old one is used. It takes the old one's place as soon as nobody would notice: when
+/// the client has only just been opened, or comes back after a while.
+const LOOKS_MS = 30 * 60_000, AWAY_MS = 60_000, FRESH_MS = 12_000
+async function renew() {
+  const { serviceWorker } = navigator
+  const kept = await serviceWorker.register("sw.js", { updateViaCache: "none" })
+  let isUsed = false, hiddenAt = 0, lookedAt = Date.now(), isTurning = false
+  const isFree = () => !isStarted || (!hand.isBusy && !files.isBusy && !sound.isBusy)
+  const turn = () => {
+    if (!kept.waiting || !serviceWorker.controller || isTurning || !isFree()) return
+    isTurning = true
+    serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true })
+    kept.waiting.postMessage({ isWanted: true })
+  }
+  const look = () => {
+    if (Date.now() - lookedAt < LOOKS_MS) return
+    lookedAt = Date.now()
+    kept.update().catch(() => {})
+  }
+  for (const kind of ["pointerdown", "touchstart", "keydown"]) addEventListener(kind, () => (isUsed = true), { capture: true, passive: true })
+  const follow = (worker) => worker?.addEventListener("statechange", () => {
+    if (worker.state === "installed" && ((!isUsed && performance.now() < FRESH_MS) || (hiddenAt && Date.now() - hiddenAt > AWAY_MS))) turn()
+  })
+  follow(kept.installing)
+  kept.addEventListener("updatefound", () => follow(kept.installing))
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return void (hiddenAt = Date.now())
+    const away = hiddenAt ? Date.now() - hiddenAt : 0
+    hiddenAt = 0
+    if (away > AWAY_MS) turn()
+    look()
+  })
+  setInterval(look, LOOKS_MS / 3)
+  // One that was loaded while the client was used the last time.
+  turn()
+}
+if (settings.isKept && globalThis.isSecureContext && navigator.serviceWorker) renew().catch((error) => console.error(error))
 
 begin().catch((error) => {
   console.error(error)

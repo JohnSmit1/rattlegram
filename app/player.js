@@ -1,7 +1,8 @@
-// Draws the frames of moving stickers and emoji in a thread of its own, so that a finger never waits for them. It has an engine
-// of its own too, of which it uses this part alone. pictures.js asks, a frame at a time for each.
+// Draws the frames of moving stickers and emoji and opens photos in a thread of its own, so that a finger never waits for them.
+// It has an engine of its own too, of which it uses this part alone. pictures.js asks, a frame at a time for each.
 
 import { Engine } from "./engine.js"
+import { photoOf } from "./photo.js"
 
 let engine = null
 const waiting = []
@@ -23,6 +24,10 @@ const orders = {
 }
 
 onmessage = async ({ data }) => {
+  if (data.order === "photo") {
+    const photo = await photoOf(data.blob, data.width, data.height)
+    return postMessage({ asked: data.asked, photo }, photo ? [photo] : [])
+  }
   if (data.module) {
     engine = await Engine.of(data.module)
     for (const one of waiting.splice(0)) orders[one.order](one)

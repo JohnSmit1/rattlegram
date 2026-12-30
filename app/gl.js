@@ -14,24 +14,49 @@ const FILL = 0, IMAGE = 1, MASK = 2, SHADOW = 3, ARC = 4, CORNER = 5, CORNER_IMA
 /// two numbers of its own, two colours, and what it is.
 const SIZE = 24
 const MOST = 4096
+/// So many pictures can be drawn from at once. One more is for what is brought there meanwhile.
+const UNITS = 8
+/// A letter that may have a colour of its own, as a sign of an emoji font has.
+const MAY_BE_COLORED = /[\u203c\u2049\u2122\u2139\u2190-\u21ff\u2300-\u27bf\u2900-\u297f\u2b00-\u2bff\u3030\u303d\u3297\u3299\ud800-\udfff]/
+/// How many numbers each shape of a frame has. Those that have lists are 0, and `lengthOf` counts them.
+const SIZES = [0, 7, 6, 7, 5, 1, 8, 8, 2, 1, 7, 7, 15, 7, 0, 0, 11, 1, 5, 6, 9, 10, 0, 20, 3, 1]
+/// How many numbers the shape has that begins there, or 0 if it is none that is known.
+export function lengthOf(frame, i) {
+  const kind = frame[i]
+  return kind === 14 || kind === 15 ? 8 + frame[i + 7] * 2 : kind === 22 ? 4 + frame[i + 3] * 2 : (SIZES[kind] ?? 0)
+}
+const all = (say) => Array.from({ length: UNITS }, (_, i) => say(i)).join(" ")
 
 const VERTEX = `#version 300 es
 layout(location=0) in vec4 a_area; layout(location=1) in vec4 a_shape; layout(location=2) in vec4 a_radii; layout(location=3) in vec4 a_way;
 layout(location=4) in vec4 a_more; layout(location=5) in vec4 a_top; layout(location=6) in vec4 a_bottom; layout(location=7) in vec2 a_kind;
 uniform vec2 u_size;
-out vec2 v_at; flat out vec4 v_shape; flat out vec4 v_radii; flat out vec4 v_way; flat out vec4 v_more; flat out vec4 v_top; flat out vec4 v_bottom; flat out int v_kind;
+out vec2 v_at; flat out vec4 v_shape; flat out vec4 v_radii; flat out vec4 v_way; flat out vec4 v_more; flat out vec4 v_top; flat out vec4 v_bottom; flat out int v_kind; flat out int v_unit;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
   v_at = mix(a_area.xy, a_area.zw, corner);
   gl_Position = vec4(v_at / u_size * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-  v_shape = a_shape; v_radii = a_radii; v_way = a_way; v_more = a_more; v_top = a_top; v_bottom = a_bottom; v_kind = int(a_kind.x);
+  v_shape = a_shape; v_radii = a_radii; v_way = a_way; v_more = a_more; v_top = a_top; v_bottom = a_bottom; v_kind = int(a_kind.x); v_unit = int(a_kind.y);
 }`
 
 const FRAGMENT = `#version 300 es
 precision highp float;
-uniform sampler2D u_picture;
-in vec2 v_at; flat in vec4 v_shape; flat in vec4 v_radii; flat in vec4 v_way; flat in vec4 v_more; flat in vec4 v_top; flat in vec4 v_bottom; flat in int v_kind;
+uniform sampler2D u_pictures[${UNITS}];
+in vec2 v_at; flat in vec4 v_shape; flat in vec4 v_radii; flat in vec4 v_way; flat in vec4 v_more; flat in vec4 v_top; flat in vec4 v_bottom; flat in int v_kind; flat in int v_unit;
 out vec4 color;
+
+vec4 look(vec2 at) {
+  switch (v_unit) { ${all((i) => `case ${i}: return texture(u_pictures[${i}], at);`)} }
+  return vec4(0.0);
+}
+vec4 look(vec2 at, float level) {
+  switch (v_unit) { ${all((i) => `case ${i}: return textureLod(u_pictures[${i}], at, level);`)} }
+  return vec4(0.0);
+}
+vec2 sizeOf(int level) {
+  switch (v_unit) { ${all((i) => `case ${i}: return vec2(textureSize(u_pictures[${i}], level));`)} }
+  return vec2(1.0);
+}
 
 // How far a place is outside of a rectangle with round corners.
 float beyond(vec2 at) {
@@ -50,15 +75,15 @@ void main() {
     vec4 ink = mix(v_top, v_bottom, clamp((v_at.y - v_shape.y) / max(v_shape.w, 1.0), 0.0, 1.0));
     color = paint(ink, covers(beyond(v_at)));
   } else if (v_kind == ${MASK}) {
-    color = paint(v_top, texture(u_picture, within(v_at)).r);
+    color = paint(v_top, look(within(v_at)).r);
   } else if (v_kind == ${IMAGE}) {
     vec2 at = within(v_at);
     float much = covers(beyond(v_at)) * v_top.a;
     // Beyond the part of the picture that is shown there is nothing.
     if (v_more.z > 0.0) { vec2 edge = step(abs(at - 0.5), v_more.zw * 0.5); much *= edge.x * edge.y; }
-    color = texture(u_picture, at) * much;
+    color = look(at) * much;
   } else if (v_kind == ${TINT}) {
-    color = paint(v_top, texture(u_picture, within(v_at)).a);
+    color = paint(v_top, look(within(v_at)).a);
   } else if (v_kind == ${SHADOW}) {
     float left = max(0.0, 1.0 - max(beyond(v_at), 0.0) / max(v_more.z, 1.0));
     color = paint(v_top, left * left);
@@ -71,7 +96,7 @@ void main() {
     color = paint(v_top, covers(near - thick));
   } else if (v_kind == ${CORNER} || v_kind == ${CORNER_IMAGE}) {
     float much = clamp(length(v_at - v_radii.xy) - v_shape.z + 0.5, 0.0, 1.0);
-    color = v_kind == ${CORNER} ? paint(v_top, much) : texture(u_picture, within(v_at)) * much;
+    color = v_kind == ${CORNER} ? paint(v_top, much) : look(within(v_at)) * much;
   } else if (v_kind == ${LINE}) {
     vec2 along = v_way.zw - v_way.xy, from = v_at - v_way.xy;
     float at = clamp(dot(from, along) / max(dot(along, along), 0.0001), 0.0, 1.0);
@@ -82,7 +107,7 @@ void main() {
   } else if (v_kind == ${BLOCKS}) {
     vec2 from = v_shape.xy + floor((v_at - v_shape.xy) / v_more.z) * v_more.z;
     vec4 sum = vec4(0.0);
-    for (int i = 0; i < 16; i++) sum += textureLod(u_picture, clamp(within(from + (vec2(i & 3, i >> 2) + 0.5) * 0.25 * v_more.z), 0.0, 1.0), v_more.w);
+    for (int i = 0; i < 16; i++) sum += look(clamp(within(from + (vec2(i & 3, i >> 2) + 0.5) * 0.25 * v_more.z), 0.0, 1.0), v_more.w);
     color = sum / 16.0 * covers(beyond(v_at)) * v_top.a;
   } else {
     // What is hidden: the picture as a few soft colours, or one colour, with a round hole that grows.
@@ -91,9 +116,9 @@ void main() {
     if (v_kind == ${HOLED}) { color = paint(v_top, much); return; }
     vec2 from = v_at - v_shape.xy, at = vec2(v_way.x * from.x, v_way.w * from.y) + v_more.xy;
     // Four places around, or the squares of the few colours would be seen.
-    vec2 near = 0.7 / vec2(textureSize(u_picture, int(v_more.w)));
+    vec2 near = 0.7 / sizeOf(int(v_more.w));
     vec4 sum = vec4(0.0);
-    for (int i = 0; i < 9; i++) sum += textureLod(u_picture, at + near * vec2(i % 3 - 1, i / 3 - 1), v_more.w);
+    for (int i = 0; i < 9; i++) sum += look(at + near * vec2(i % 3 - 1, i / 3 - 1), v_more.w);
     color = vec4(sum.rgb / 9.0 * 0.8, sum.a / 9.0) * much * v_top.a;
   }
 }`
@@ -244,13 +269,17 @@ export class GlPainter {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false
     gl.useProgram(program)
     this.sized = gl.getUniformLocation(program, "u_size")
-    gl.uniform1i(gl.getUniformLocation(program, "u_picture"), 0)
+    gl.uniform1iv(gl.getUniformLocation(program, "u_pictures"), Array.from({ length: UNITS }, (_, i) => i))
+    gl.activeTexture(gl.TEXTURE0 + UNITS)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
     this.floats = new Float32Array(MOST * SIZE)
     this.whole = new Uint32Array(this.floats.buffer)
     this.count = 0
+    this.units = []
+    this.unit = 0
+    this.jobs = []
     // Several, so that none is written while the one before is still drawn from.
     this.buffers = Array.from({ length: 6 }, () => {
       const array = gl.createVertexArray(), buffer = gl.createBuffer()
@@ -273,7 +302,10 @@ export class GlPainter {
     this.spare = null
     this.blank = this.#texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
-    this.bound = this.texture = this.gone = this.taken = null
+    this.gone = this.taken = null
+    // Nothing is drawn from a place without a picture.
+    for (let i = 0; i < UNITS; i++) this.#bind(i, this.blank)
+    gl.activeTexture(gl.TEXTURE0 + UNITS)
     return true
   }
 
@@ -281,7 +313,6 @@ export class GlPainter {
     const { gl } = this
     const texture = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, texture)
-    this.bound = texture
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, isLinked ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -291,16 +322,26 @@ export class GlPainter {
 
   // Rectangles.
 
+  #bind(unit, texture) {
+    const { gl } = this
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+  }
+
   #flush() {
+    if (this.jobs.length) this.#write()
     if (!this.count) return
     const { gl } = this
     const { array, buffer } = this.buffers[(this.turn = (this.turn + 1) % this.buffers.length)]
     gl.bindVertexArray(array)
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.floats, 0, this.count * SIZE)
-    if (this.bound !== this.texture) gl.bindTexture(gl.TEXTURE_2D, (this.bound = this.texture ?? this.blank))
+    this.units.forEach((texture, unit) => this.#bind(unit, texture))
+    gl.activeTexture(gl.TEXTURE0 + UNITS)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.count)
     this.count = 0
+    this.units = []
+    this.unit = 0
     this.calls += 1
   }
 
@@ -312,13 +353,17 @@ export class GlPainter {
     const left = Math.max(x - room, clip[0]), top = Math.max(y - room, clip[1])
     const right = Math.min(x + w + room, clip[2]), bottom = Math.min(y + h + room, clip[3])
     if (left >= right || top >= bottom) return -1
-    if (this.count === MOST) this.#flush()
+    if (this.count === MOST) {
+      const texture = this.units[this.unit]
+      this.#flush()
+      if (texture) this.#use(texture)
+    }
     const f = this.floats, at = this.count++ * SIZE
     f[at] = left; f[at + 1] = top; f[at + 2] = right; f[at + 3] = bottom
     f[at + 4] = x; f[at + 5] = y; f[at + 6] = w; f[at + 7] = h
     f.fill(0, at + 8, at + 22)
     f[at + 22] = kind
-    f[at + 23] = 0
+    f[at + 23] = this.unit
     return at
   }
 
@@ -358,10 +403,10 @@ export class GlPainter {
     }
     const version = picture.version ?? 0
     if (own.version !== version) {
-      this.#flush()
+      if (own.texture && this.units.includes(own.texture)) this.#flush()
       const isMoving = Boolean(picture.film ?? picture.moves ?? picture.isLive)
       if (!own.texture) own.texture = this.#texture(!isMoving)
-      else if (this.bound !== own.texture) gl.bindTexture(gl.TEXTURE_2D, (this.bound = own.texture))
+      else gl.bindTexture(gl.TEXTURE_2D, own.texture)
       if (picture.pixels) {
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, picture.sw, picture.sh, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture.pixels)
@@ -382,10 +427,12 @@ export class GlPainter {
   }
 
   #use(texture) {
-    if (this.texture !== texture) {
-      this.#flush()
-      this.texture = texture
+    let unit = this.units.indexOf(texture)
+    if (unit < 0) {
+      if (this.units.length === UNITS) this.#flush()
+      unit = this.units.push(texture) - 1
     }
+    this.unit = unit
   }
 
   /// The way from pixels of a shape to a picture whose middle covers it.
@@ -535,21 +582,85 @@ export class GlPainter {
       const right = Math.ceil(Math.max(...runs.map((run) => run.x + run.width))) + room
       // Where its letters stand is a whole number of pixels below the top of the text, as when it is drawn.
       const foot = Math.round(line.top + base), high = Math.ceil(own.size * 1.9) + 2, top = Math.ceil(own.size * 1.3) + 1
+      const mayBeColored = runs.some((run) => MAY_BE_COLORED.test(run.text))
       const most = this.masks.side - 2
       for (let from = left; from < right; from += most) {
         const wide = Math.min(most, right - from)
-        const context = this.writer.begin(wide, high)
-        context.fillStyle = dark ? "#000" : "#fff"
-        for (const run of runs) this.texts.write(context, own, run, run.x - from, top)
-        const pixels = this.writer.pixels(wide, high)
-        const isColored = runs.some((run) => /[\u2010-\uffff]/.test(run.text)) && hasColor(pixels)
-        made.isColored ||= isColored
-        const place = this.#put(pixels, wide, high, made.isColored)
+        const write = (context, x, y) => {
+          context.fillStyle = dark ? "#000" : "#fff"
+          for (const run of runs) this.texts.write(context, own, run, x + run.x - from, y + top)
+        }
+        let place
+        if (mayBeColored) {
+          write(this.writer.begin(wide, high), 0, 0)
+          const pixels = this.writer.pixels(wide, high)
+          made.isColored ||= hasColor(pixels)
+          place = this.#put(pixels, wide, high, made.isColored)
+        } else {
+          // Its place is known already. Its letters get there with those of the other new lines, before anything is drawn.
+          place = this.masks.room(wide, high, () => this.#flush())
+          if (place) this.jobs.push({ place, write, isWhole: wide === right - left })
+        }
         if (place) made.parts.push({ place, x: from, y: foot - top })
       }
     }
     line.drawn[key] = made
     return made
+  }
+
+  /// Writes the letters of all new lines, one beside the other, and reads them once: each time costs the browser a wait.
+  #write() {
+    const jobs = this.jobs
+    this.jobs = []
+    while (jobs.length) {
+      const { side } = this.masks, rows = []
+      let x = 0, y = 0, high = 0, wide = 0, count = 0
+      for (const { place } of jobs) {
+        if (x + place.w > side) [x, y, high] = [0, y + high, 0]
+        if (count && y + place.h > 1024) break
+        rows.push([x, y])
+        x += place.w
+        high = Math.max(high, place.h)
+        wide = Math.max(wide, x)
+        count += 1
+      }
+      const some = jobs.splice(0, count), context = this.writer.begin(wide, y + high)
+      some.forEach(({ write, place, isWhole }, i) => {
+        const [left, top] = rows[i]
+        if (isWhole) return write(context, left, top)
+        // A part of a line that is wider than the picture ends where the next one begins.
+        context.save()
+        context.beginPath()
+        context.rect(left, top, place.w, place.h)
+        context.clip()
+        write(context, left, top)
+        context.restore()
+      })
+      const pixels = this.writer.pixels(wide, y + high)
+      some.forEach(({ place, isColored }, i) => (isColored ? this.#colors(pixels, wide, ...rows[i], place) : this.#light(pixels, wide, ...rows[i], place)))
+    }
+  }
+
+  /// An emoji of a larger picture into its place.
+  #colors(pixels, wide, left, top, place) {
+    const { gl } = this, { w, h } = place, own = new Uint32Array(w * h)
+    for (let row = 0; row < h; row++) own.set(pixels.subarray((top + row) * wide + left, (top + row) * wide + left + w), row * w)
+    gl.bindTexture(gl.TEXTURE_2D, place.page.texture)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, place.x, place.y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(own.buffer))
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+  }
+
+  /// Letters of a larger picture into their place, as light alone.
+  #light(pixels, wide, left, top, place) {
+    const { gl } = this, { w, h } = place, count = w * h
+    if (!this.light || this.light.length < count) this.light = new Uint8Array(Math.max(count, 1 << 16))
+    const { light } = this
+    for (let row = 0, to = 0; row < h; row++) {
+      for (let from = (top + row) * wide + left, end = from + w; from < end; ) light[to++] = pixels[from++] >>> 24
+    }
+    gl.bindTexture(gl.TEXTURE_2D, place.page.texture)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, place.x, place.y, w, h, gl.RED, gl.UNSIGNED_BYTE, light, 0)
   }
 
   /// Pixels into the picture that all share.
@@ -559,22 +670,13 @@ export class GlPainter {
     const place = atlas.room(w, h, () => this.#flush())
     if (!place) return null
     // What is still to be drawn may be from the same page, but never from this place in it.
-    gl.bindTexture(gl.TEXTURE_2D, (this.bound = place.page.texture))
-    if (isColored) {
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, place.x, place.y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pixels.buffer))
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
-      return place
-    }
-    const count = w * h
-    if (!this.light || this.light.length < count) this.light = new Uint8Array(Math.max(count, 1 << 16))
-    const { light } = this
-    for (let i = 0; i < count; i++) light[i] = pixels[i] >>> 24
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, place.x, place.y, w, h, gl.RED, gl.UNSIGNED_BYTE, light, 0)
+    if (isColored) this.#colors(pixels, w, 0, 0, place)
+    else this.#light(pixels, w, 0, 0, place)
     return place
   }
 
   #placed(place, x, y, kind, color) {
+    if (this.isAhead) return
     this.#use(place.page.texture)
     const at = this.#add(kind, x, y, place.w, place.h)
     if (at < 0) return
@@ -612,10 +714,10 @@ export class GlPainter {
     let made = this.emoji.get(key)
     if (made?.age !== this.age || !this.colored.isHere(made.place)) {
       const room = 2 + (side >> 4), wide = side + room * 2
-      const context = this.writer.begin(wide, wide)
-      this.texts.writeEmoji(context, own, run, room, room, side, 0xffffffff)
-      const place = this.#put(this.writer.pixels(wide, wide), wide, wide, true)
+      const place = this.colored.room(wide, wide, () => this.#flush())
       if (!place) return
+      const write = (context, x, y) => this.texts.writeEmoji(context, own, run, x + room, y + room, side, 0xffffffff)
+      this.jobs.push({ place, write, isWhole: true, isColored: true })
       made = { age: this.age, place, room }
       if (this.emoji.size > 2000) this.emoji.clear()
       this.emoji.set(key, made)
@@ -625,8 +727,25 @@ export class GlPainter {
 
   // Frames.
 
-  /// Draws a frame. `ground` takes the place of its first list of loose signs, if there is one.
-  draw(frame, ground) {
+  /// Has the letters and emoji of a frame drawn that is likely to come.
+  warm(frame) {
+    if (this.isLost) return
+    this.isAhead = true
+    this.move = [0, 0]
+    this.clip = [0, 0, 1e6, 1e6]
+    this.alpha = 1
+    try {
+      for (let i = 0, size; i < frame.length && (size = lengthOf(frame, i)); i += size) {
+        if (frame[i] === 2) this.#text(frame[i + 3], frame[i + 1] | 0, frame[i + 2] | 0, frame[i + 4], frame[i + 5])
+      }
+      if (this.jobs.length) this.#write()
+    } finally {
+      this.isAhead = false
+    }
+  }
+
+  /// Draws a frame, whose corner lies at `origin`. `ground` takes the place of its first list of loose signs, if there is one.
+  draw(frame, ground, origin = [0, 0]) {
     if (this.isLost) return
     const { gl, canvas, pictures, floats } = this
     gl.viewport(0, 0, canvas.width, canvas.height)
@@ -634,9 +753,10 @@ export class GlPainter {
     gl.clearColor(0, 0, 0, 1)
     gl.clear(gl.COLOR_BUFFER_BIT)
     this.count = this.calls = 0
-    this.texture = this.texture ?? this.blank
+    this.units = []
+    this.unit = 0
     this.alpha = 1
-    this.move = [0, 0]
+    this.move = origin
     this.clip = [0, 0, canvas.width, canvas.height]
     const fades = [], kept = [], states = []
     let i = 0
