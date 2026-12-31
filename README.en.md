@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A Telegram client for Windows 11 where everything is alive.</b><br>
-  Light, quick, with a sound and a light of its own. No Electron: the installer is 9 MB.
+  Light, quick, with a sound and a light of its own. No Electron: the installer is 10 MB.
 </p>
 
 <p align="center">
