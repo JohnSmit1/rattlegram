@@ -55,7 +55,7 @@
 - Folders, also shared ones, the archive, pinned chats, several accounts
 - Reactions, stickers, custom and Premium emoji, GIFs, message effects
 - Voice and round video messages, transcription, media that disappears
-- Voice and video calls, sharing the screen, voice chats of groups and channels
+- Voice and video calls, sharing the screen, video chats and live streams of groups and channels
 - Secret chats: end-to-end encryption, a timer and the picture of the key to compare
 - Stories: watching and posting, with music, albums and drafts
 - A video or an emoji as a profile photo
@@ -91,7 +91,7 @@ The client finds new versions by itself and installs them when you press the but
 
 ## What isn't there yet
 
-Live streams, video in the voice chats of groups, buying with Stars and gifts, an interface in other languages. Video calls and secret chats are brand new, and have been tried only between two Rattlegrams. The project is young: the first version came out in December 2026, and there are still bugs.
+Buying with Stars and gifts, an interface in other languages. Video calls, video chats, live streams and secret chats are brand new, and have been tried only between two Rattlegrams. The project is young: the first version came out in December 2026, and there are still bugs.
 
 Found one, or missing something? [Tell us](https://github.com/JohnSmit1/rattlegram/issues/new/choose). Please leave out phone numbers, sign-in codes and private messages.
 
