@@ -68,6 +68,35 @@ export class Store {
       .catch((error) => console.error("something wasn't kept", error))
   }
 
+  // The files of secret chats, which the core has sealed itself.
+
+  /// All of them, as `[name, bytes]`.
+  async secretFiles() {
+    const kept = this.base.transaction("kept").objectStore("kept")
+    const range = IDBKeyRange.bound("secret/", "secret0", false, true)
+    const [names, all] = await Promise.all([wait(kept.getAllKeys(range)), wait(kept.getAll(range))])
+    return names.map((name, at) => [name.slice(7), all[at]])
+  }
+
+  /// Keeps one, or removes it if there is nothing in it. Done once it is on the disk.
+  keepSecretFile(name, bytes) {
+    const changed = this.base.transaction("kept", "readwrite", { durability: "strict" })
+    const kept = changed.objectStore("kept")
+    if (bytes.length) kept.put(bytes, "secret/" + name)
+    else kept.delete("secret/" + name)
+    return new Promise((done, failed) => {
+      changed.oncomplete = done
+      changed.onabort = () => failed(changed.error)
+    })
+  }
+
+  /// Removes those whose names begin so, all of them with nothing.
+  forgetSecretFiles(prefix) {
+    const from = "secret/" + prefix
+    const range = IDBKeyRange.bound(from, from + "\uffff")
+    return wait(this.base.transaction("kept", "readwrite").objectStore("kept").delete(range))
+  }
+
   async plain(name) {
     return (await this.#read(name)) ?? new Uint8Array()
   }

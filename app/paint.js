@@ -297,6 +297,8 @@ export class Painter {
 
   #corners(radii, w, h) {
     const most = Math.max(0, Math.min(w >> 1, h >> 1))
+    // As in gl.js.
+    if (radii >>> 0 === 0xffffffff && w === h) return [most, most, most, most]
     return [0, 8, 16, 24].map((by) => Math.min(radii >>> by & 255, most))
   }
 
@@ -463,8 +465,10 @@ export class Painter {
       if (sw * h > sh * w) pw = (sh * w) / h
       else ph = (sw * h) / w
       to.imageSmoothingQuality = "high"
-      // The last cells reach beyond the picture, as those of the picture itself do.
-      to.drawImage(source, (sw - pw) / 2, (sh - ph) / 2, pw, ph, 0, 0, w / side, h / side)
+      // The last cells reach beyond the picture. What it leaves open of them has the colours of its edge, and not the ground's.
+      const from = [source, (sw - pw) / 2, (sh - ph) / 2, pw, ph, 0, 0]
+      to.drawImage(...from, columns, rows)
+      to.drawImage(...from, w / side, h / side)
       made = { canvas }
       this.blocks.set(key, made)
     }

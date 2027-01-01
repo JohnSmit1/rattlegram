@@ -3,7 +3,7 @@
 
 import { Reader } from "./wire.js"
 
-const ONE_LINE = 1, CARETS = 2, ICON = 4, MONO = 8, MATH = 16
+const ONE_LINE = 1, CARETS = 2, ICON = 4, MONO = 8, MATH = 16, SERIFS = 32, BY_HAND = 64
 
 const FAMILIES = {
   words: 'system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif',
@@ -11,11 +11,12 @@ const FAMILIES = {
   mono: 'ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace',
   math: '"STIX Two Math", "Cambria Math", "Latin Modern Math", "Noto Sans Math", serif',
   serif: 'Cambria, "STIX Two Text", Georgia, "Noto Serif", serif',
+  hand: 'Noteworthy, "Segoe Print", "Comic Sans MS", cursive',
   emoji: '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif',
 }
 
 /// How high a line is and where letters stand in it, in parts of the letters' size. The client is drawn for these.
-const LINES = { words: [1.33, 1.079], icons: [1, 1], mono: [1.2, 0.95], math: [1.25, 0.95] }
+const LINES = { words: [1.33, 1.079], icons: [1, 1], mono: [1.2, 0.95], math: [1.25, 0.95], serif: [1.33, 1.079], hand: [1.33, 1.079] }
 const EMOJI_SIDE = 1.3
 /// How large what is set low or high is, and how far it goes down and up.
 const LIFTED = 0.72, DOWN = -0.2, UP = 0.52
@@ -214,7 +215,9 @@ export class Texts {
     if (flags & ICON) own.base = "icons"
     else if (flags & MONO) own.base = "mono"
     else if (flags & MATH) own.base = "math"
-    const isPlain = own.base === "words"
+    else if (flags & SERIFS) own.base = "serif"
+    else if (flags & BY_HAND) own.base = "hand"
+    const isPlain = own.base === "words" || own.base === "serif" || own.base === "hand"
 
     const pieces = this.#pieces(text, spans, isPlain, own)
     const [high, base] = LINES[own.base]

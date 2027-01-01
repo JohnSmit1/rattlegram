@@ -19,7 +19,7 @@ const UNITS = 8
 /// A letter that may have a colour of its own, as a sign of an emoji font has.
 const MAY_BE_COLORED = /[\u203c\u2049\u2122\u2139\u2190-\u21ff\u2300-\u27bf\u2900-\u297f\u2b00-\u2bff\u3030\u303d\u3297\u3299\ud800-\udfff]/
 /// How many numbers each shape of a frame has. Those that have lists are 0, and `lengthOf` counts them.
-const SIZES = [0, 7, 6, 7, 5, 1, 8, 8, 2, 1, 7, 7, 15, 7, 0, 0, 11, 1, 5, 6, 9, 10, 0, 20, 3, 1]
+const SIZES = [0, 7, 6, 7, 5, 1, 8, 8, 2, 1, 7, 7, 15, 7, 0, 0, 11, 1, 5, 6, 9, 10, 0, 20, 3, 1, 9]
 /// How many numbers the shape has that begins there, or 0 if it is none that is known.
 export function lengthOf(frame, i) {
   const kind = frame[i]
@@ -376,8 +376,10 @@ export class GlPainter {
   #radii(at, radii, w, h) {
     if (!radii) return
     const most = Math.max(0, Math.min(w >> 1, h >> 1)), least = Math.min(w, h)
+    // A corner's radius is a byte, and a large circle needs more: a square that asks for all that each byte holds is one.
+    const isCircle = radii >>> 0 === 0xffffffff && w === h
     for (let i = 0; i < 4; i++) {
-      const one = Math.min(radii >>> i * 8 & 255, most)
+      const one = isCircle ? most : Math.min(radii >>> i * 8 & 255, most)
       // A circle whose size is odd has half a pixel more, as on the usual canvas.
       this.floats[at + 8 + i] = one * 2 + 1 === least ? one + 0.5 : one
     }

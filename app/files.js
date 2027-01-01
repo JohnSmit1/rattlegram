@@ -6,9 +6,9 @@ import { Writer, event } from "./wire.js"
 const PHOTO_SIDE = 2560
 const MOST_WAIT = 4000
 
-async function photoOf(blob) {
+async function photoOf(blob, side = PHOTO_SIDE, quality = 0.87) {
   const bitmap = await createImageBitmap(blob)
-  const times = Math.min(1, PHOTO_SIDE / Math.max(bitmap.width, bitmap.height))
+  const times = Math.min(1, side / Math.max(bitmap.width, bitmap.height))
   const canvas = document.createElement("canvas")
   canvas.width = Math.max(1, Math.round(bitmap.width * times))
   canvas.height = Math.max(1, Math.round(bitmap.height * times))
@@ -18,7 +18,7 @@ async function photoOf(blob) {
   context.imageSmoothingQuality = "high"
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
   bitmap.close()
-  const photo = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.87))
+  const photo = await new Promise((done) => canvas.toBlob(done, "image/jpeg", quality))
   return { photo, width: canvas.width, height: canvas.height }
 }
 
@@ -83,6 +83,8 @@ export class Files {
       this.attach([...this.input.files])
       this.input.value = ""
     }
+    /// Files that the core writes, by their tickets, as far as they have come.
+    this.arriving = new Map()
   }
 
   /// Any files, photos and videos, or what the camera takes now.
@@ -113,6 +115,50 @@ export class Files {
     }
   }
 
+  /// A file that the core writes itself comes in parts, in any order, and the last one after all others: a voice message out of several
+  /// runs of the microphone. The answer is what `EDITED` says of a file that was made.
+  arrive(ticket, offset, isLast, name, bytes) {
+    const parts = this.arriving.get(ticket) ?? []
+    parts.push([offset, bytes.slice()])
+    this.arriving.set(ticket, parts)
+    if (!isLast) return
+    this.arriving.delete(ticket)
+    parts.sort((a, b) => a[0] - b[0])
+    const type = name.endsWith(".ogg") ? "audio/ogg" : "application/octet-stream"
+    const file = new File(parts.map((part) => part[1]), name, { type })
+    const key = this.keep(file)
+    this.batch.event(event.EDITED, (out) => {
+      out.u32(ticket).u64(key).u64(file.size).u64(0).u32(0).u32(0).u32(0).text(name).text(type)
+    })
+    this.kick()
+  }
+
+  /// A picture that `paint` draws on a canvas of that size, attached as a JPEG, which `EDITED` of the ticket tells of,
+  /// or that it couldn't be made.
+  async still(ticket, width, height, paint) {
+    let blob = null
+    try {
+      const canvas = document.createElement("canvas")
+      canvas.width = width
+      canvas.height = height
+      paint(canvas)
+      blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.92))
+    } catch {
+      // What can't be drawn makes no file.
+    }
+    if (!blob) {
+      this.batch.event(event.EDITED, (out) => out.u32(ticket))
+      return this.kick()
+    }
+    const file = new File([blob], "card.jpg", { type: "image/jpeg" })
+    const key = this.keep(file)
+    this.sent.get(key).photo = file
+    this.batch.event(event.EDITED, (out) => {
+      out.u32(ticket).u64(key).u64(file.size).u64(file.size).u32(width).u32(height).u32(0).text(file.name).text(file.type)
+    })
+    this.kick()
+  }
+
   /// A file of our own making, such as a voice message. Gives its key.
   keep(file) {
     const key = ++this.lastKey
@@ -139,6 +185,21 @@ export class Files {
     const blob = await this.look(key, 320)
     const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array()
     this.batch.event(event.VIDEO_THUMB, (out) => out.u64(key).raw(bytes))
+    this.kick()
+  }
+
+  /// The small picture of a photo or a video that goes within a message of a secret chat.
+  async small(key) {
+    const one = this.sent.get(key)
+    let blob = null
+    try {
+      if (one?.file.type.startsWith("video/")) blob = await this.look(key, 90)
+      else if (one) blob = (await photoOf(one.photo ?? one.file, 90, 0.6)).photo
+    } catch {
+      // A file that is no picture goes without one.
+    }
+    const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array()
+    this.batch.event(event.SMALL_PICTURE, (out) => out.u64(key).raw(bytes))
     this.kick()
   }
 

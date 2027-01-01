@@ -2,8 +2,8 @@
 // new one is loaded while the old one is used, and shows once the page says that nobody would notice, or at the next start. And it shows the notifications, those that an open
 // page tells of and those that Telegram pushes when none is open. web/build.py writes what the page is known by and its files.
 
-const NAME = "page-bb280a3d7ea4"
-const FILES = ["badge.png", "engine.js", "engine.wasm", "files.js", "films.js", "gl.js", "hand.js", "icon-180.png", "icon-192.png", "icon-512.png", "icon-mask.png", "index.html", "main.js", "manifest.webmanifest", "mic.js", "net.js", "notices.js", "paint.js", "photo.js", "pictures.js", "player.js", "settings.js", "signs.ttf", "sound.js", "store.js", "text.js", "wire.js"]
+const NAME = "page-24fa3d51ada4"
+const FILES = ["badge.png", "engine.js", "engine.wasm", "files.js", "films.js", "gl.js", "hand.js", "icon-180.png", "icon-192.png", "icon-512.png", "icon-mask.png", "index.html", "main.js", "manifest.webmanifest", "mic.js", "net.js", "notices.js", "paint.js", "photo.js", "pictures.js", "player.js", "settings.js", "signs.ttf", "sound.js", "speech.js", "store.js", "text.js", "wire.js"]
 
 self.addEventListener("install", (e) => {
   // Past the browser's own cache, which may still have those of the last page.

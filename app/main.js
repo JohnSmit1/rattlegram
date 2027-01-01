@@ -10,11 +10,12 @@ import { GlPainter, lengthOf } from "./gl.js"
 import { Painter } from "./paint.js"
 import { Pictures } from "./pictures.js"
 import { Sound } from "./sound.js"
+import { Speech } from "./speech.js"
 import { Store } from "./store.js"
 import { Texts } from "./text.js"
 import { Batch, Reader, Writer, command, event } from "./wire.js"
 
-const FLAG_TEST = 1, FLAG_DARK = 2, FLAG_SERVER = 4, FLAG_STILL = 8, FLAG_ASKS = 32, FLAG_RUSSIAN = 64, FLAG_PAGE = 128, FLAG_FINGERS = 256
+const FLAG_TEST = 1, FLAG_DARK = 2, FLAG_SERVER = 4, FLAG_STILL = 8, FLAG_ASKS = 32, FLAG_RUSSIAN = 64, FLAG_PAGE = 128, FLAG_FINGERS = 256, FLAG_APP = 2048, FLAG_LIBRARY = 4096, FLAG_CAMERA = 1 << 29, FLAG_CALLS = 1 << 22, FLAG_CALL_VIDEO = 1 << 31, FLAG_SPEAKS = 1 << 27
 const AWAY_HIDDEN = 4
 /// How much larger all is for fingers than for a mouse, and the narrowest screen that this has room on, in points.
 const LARGER = 1.15, LEAST_WIDTH = 330
@@ -29,7 +30,7 @@ const texts = new Texts(() => {
   isDirty = true
   draw()
 })
-let engine, store, net, pictures, painter, sound, films, files, hand, notices
+let engine, store, net, pictures, painter, sound, films, files, hand, notices, speech
 
 let frame = null, ground = null
 let isMoving = false, isDirty = false, isKicked = false, isStepping = false, isDrawing = false, isStarted = false
@@ -192,9 +193,33 @@ function obey(commands) {
   if (sizes) batch.event(event.MEASURED, (out) => out.raw(sizes.taken()))
 }
 
+/// What a secret chat keeps is on the disk before anything that was said after it goes: the number of a message must
+/// not be lost once the message has gone.
+let unwritten = 0, written = Promise.resolve()
+function inTurn(work) {
+  unwritten += 1
+  written = written
+    .then(work)
+    .catch((error) => console.error("something wasn't kept", error))
+    .finally(() => (unwritten -= 1))
+}
+
 const orders = {
   [command.CONNECT]: (r) => net.connect(r.u32()),
-  [command.SEND]: (r) => net.send(r.u32(), r.rest()),
+  [command.SEND]: (r) => {
+    const [connection, bytes] = [r.u32(), r.rest()]
+    if (!unwritten) return net.send(connection, bytes)
+    const copy = bytes.slice()
+    inTurn(() => net.send(connection, copy))
+  },
+  [command.SECRET_PUT]: (r) => {
+    const name = r.text(), data = r.rest().slice()
+    if (store?.key) inTurn(() => store.keepSecretFile(name, data))
+  },
+  [command.SECRET_FORGET]: (r) => {
+    const prefix = r.restText()
+    if (store?.key) inTurn(() => store.forgetSecretFiles(prefix))
+  },
   [command.DISCONNECT]: (r) => net.disconnect(r.u32()),
   [command.LOG]: (r) => console.info(r.restText()),
   [command.WAKE]: (r) => {
@@ -241,7 +266,7 @@ const orders = {
     }, () => {}),
   [command.OPEN_LINK]: (r) => {
     const address = r.restText()
-    if (/^(https?|mailto|tel):/i.test(address)) window.open(address, "_blank", "noopener")
+    if (/^(https?|mailto|tel|sms):/i.test(address)) window.open(address, "_blank", "noopener")
   },
   [command.NOTIFY]: (r) => {
     r.u64()
@@ -264,7 +289,13 @@ const orders = {
   [command.WARM]: (r) => painter.warm?.(new Uint32Array(r.rest().slice().buffer)),
   [command.HALT]: () => (hand.fling = null),
   [command.GRAB]: (r) => (hand.grab = [r.u32(), r.u32()]),
+  [command.PRESS]: (r) => {
+    const place = () => (r.bytes.length - r.at >= 16 ? [r.i32(), r.i32(), r.i32(), r.i32()] : [0, 0, 0, 0])
+    hand.press = place()
+    hand.pressToo = place()
+  },
   [command.KEYS]: (r) => hand.setKeys(r.u32()),
+  [command.BEFORE]: (r) => hand.setBefore(r.restText()),
   [command.CARET]: (r) => hand.setCaret(r.i32(), r.i32(), r.i32()),
   [command.FILE_PART]: (r) => files.part(r.u64(), r.size(), r.u32() !== 0, r.text(), r.rest()),
   [command.OPEN_FILE]: (r) => files.open(r.u64()),
@@ -285,6 +316,7 @@ const orders = {
   [command.DETACH]: (r) => files.detach(r.u64()),
   [command.CHOOSE_FILES]: (r) => files.choose(r.isDone ? 0 : r.u32()),
   [command.VIDEO_THUMB]: (r) => files.thumb(r.u64()),
+  [command.SMALL_PICTURE]: (r) => files.small(r.u64()),
   [command.WEIGH]: (r) => {
     const key = r.u64()
     batch.event(event.WEIGHED, (out) => out.u64(key))
@@ -293,9 +325,11 @@ const orders = {
   [command.SOUND_PLAY]: (r) => sound.play(r.u64(), r.u32(), r.u32()),
   [command.SOUND_SET]: (r) => sound.set(r.u32() !== 0, r.u32()),
   [command.SOUND_STOP]: () => sound.stop(),
+  [command.SOUND_WATCH]: (r) => sound.watch(r.u32() !== 0),
   [command.SOUND_FORGET]: (r) => sound.forget(r.u64()),
   [command.CHIME]: (r) => sound.chime(r.u32() !== 0, r.rest().slice()),
   [command.RECORD]: (r) => sound.record(r.u32()),
+  [command.SPEAK]: (r) => speech.read(r.u32(), r.restText()),
   [command.VIDEO_OPEN]: (r) => {
     const [id, size] = [r.u32(), r.size()]
     r.u32()
@@ -339,7 +373,7 @@ const orders = {
     document.documentElement.style.colorScheme = look & 1 ? "dark" : "light"
   },
   [command.STILL]: (r) => (pictures.isStill = r.u32() !== 0),
-  [command.WALL]: (r) => batch.numbers(event.PICTURE, r.u32(), 0),
+  [command.WALL]: (r) => pictures.wall(r.u32(), r.rest().slice()),
   [command.KEEP_WALL]: () => batch.numbers(event.WALL_KEPT, 0),
   [command.COPY_PICTURE]: (r) => {
     const key = r.u64(), blob = new Blob([r.rest().slice()])
@@ -369,7 +403,15 @@ orders[command.PICTURE_EDITED] = async (r) => {
 for (const kind of [command.PICTURE_GROUND, command.FILM_STRIP]) {
   orders[kind] = (r) => batch.numbers(event.PICTURE, r.u32(), 0)
 }
-orders[command.EDIT_FILE] = orders[command.FACE_STILL] = (r) => batch.numbers(event.EDITED, r.u32())
+orders[command.EDIT_FILE] = (r) => batch.numbers(event.EDITED, r.u32())
+/// What the core lays out, such as the card of a post in a story, becomes an attached JPEG. It is drawn by the canvas's
+/// painter, whichever paints the screen.
+orders[command.FACE_STILL] = (r) => {
+  const [ticket, width, height] = [r.u32(), r.u32(), r.u32()]
+  const shapes = new Uint32Array(r.rest().slice().buffer)
+  files.still(ticket, width, height, (canvas) => new Painter(canvas, texts, pictures).draw(shapes, null))
+}
+orders[command.ATTACH_PART] = (r) => files.arrive(r.u32(), r.size(), r.u32() !== 0, r.text(), r.rest())
 
 const unknown = new Set()
 
@@ -541,6 +583,12 @@ async function begin() {
   painter.onlost = mournGraphics
   files = new Files(batch, kick)
   sound = new Sound(engine, files, batch, kick)
+  if (Speech.isThere) {
+    speech = new Speech((...how) => {
+      batch.numbers(event.SPOKEN, ...how)
+      step()
+    })
+  }
   films = new Films(batch, kick, pictures, () => {
     isDirty = true
     draw()
@@ -563,27 +611,55 @@ async function begin() {
   document.body.classList.add("is-here")
 }
 
+/// The country that the browser is set to, by its first language that names one.
+function homeOf(languages) {
+  for (const one of languages) {
+    const region = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})\b/i.exec(one ?? "")?.[1]
+    if (region) return region.toUpperCase()
+  }
+  return ""
+}
+
+/// Minutes east of UTC.
+function zoneNow() {
+  return -new Date().getTimezoneOffset()
+}
+
 async function init(server) {
   const { width, height, scale, rims } = fit()
   const likes = (what) => matchMedia(what).matches
   const languages = wanted.has("lang") ? [wanted.get("lang")] : (navigator.languages ?? [navigator.language])
   let flags = (settings.isTest ? FLAG_TEST : 0) | (server ? FLAG_SERVER : FLAG_ASKS) | FLAG_PAGE
   if (hasFingers) flags |= FLAG_FINGERS
+  if (Speech.isThere) flags |= FLAG_SPEAKS
+  // Whoever films the demo answers for the voices of a voice chat themself.
+  if (isDemo && wanted.has("calls")) flags |= FLAG_CALLS | (wanted.has("video") ? FLAG_CALL_VIDEO : 0)
+  // And of a phone's application, for the pages that only that has.
+  if (isDemo && wanted.has("app")) flags |= FLAG_APP | FLAG_LIBRARY | FLAG_CAMERA
   if (likes("(prefers-color-scheme: dark)")) flags |= FLAG_DARK
   if (likes("(prefers-reduced-motion: reduce)")) flags |= FLAG_STILL
   if (languages.some((one) => /^(ru|uk|be|kk|ky|uz|tg|hy|az)\b/i.test(one))) flags |= FLAG_RUSSIAN
   const [device, system] = deviceName(), [apiId, apiHash] = applicationKeys()
   const random = crypto.getRandomValues(new Uint8Array(64))
   const [saved, choices] = store ? await Promise.all([store.secret("session"), store.plain("choices")]) : [new Uint8Array(), new Uint8Array()]
+  // Secret chats are only where the sign-in is kept: without it their keys would be lost at once.
+  if (store?.key || (isDemo && wanted.has("secrets"))) {
+    const secrets = store?.key ? await store.secretFiles() : []
+    batch.event(event.SECRET_KEPT, (out) => secrets.forEach(([name, bytes]) => out.text(name).sized(bytes)))
+  }
+  batch.event(event.SYSTEM_LANGUAGE, (out) => out.raw(new TextEncoder().encode(languages[0] ?? "")))
   batch.event(event.INIT, (out) => {
-    out.u32(flags).u32(Number(apiId)).u32(width).u32(height).u32(scale).u32(-new Date().getTimezoneOffset())
+    out.u32(flags).u32(Number(apiId)).u32(width).u32(height).u32(scale).u32(zoneNow())
     out.text(apiHash).text(device).text(system).text(settings.version ?? "0")
     out.sized(saved).sized(random).sized(choices)
     if (server) out.raw([127, 0, 0, 1]).u32(443).raw(server)
   })
   batch.numbers(event.RIMS, ...rims)
+  const home = homeOf(navigator.languages ?? [navigator.language])
+  if (home) batch.event(event.HOME, (out) => out.raw(new TextEncoder().encode(home)))
   batch.event(event.DOWNLOADS, (out) => out.text("").u32(0).u32(0))
-  batch.numbers(event.FOCUSED, document.hasFocus() ? 1 : 0)
+  // On a phone a page that is seen is the one in use, whether the browser calls that a focus or not.
+  batch.numbers(event.FOCUSED, !document.hidden && (hasFingers || document.hasFocus()) ? 1 : 0)
   isStarted = true
   step()
 }
@@ -600,12 +676,14 @@ function listen() {
     batch.numbers(kind, ...values)
     step()
   }
-  let hiddenAt = 0
+  let hiddenAt = 0, zone = zoneNow()
   document.addEventListener("visibilitychange", () => {
     batch.numbers(event.AWAY, document.hidden ? AWAY_HIDDEN : 0)
     if (document.hidden) hiddenAt = Date.now()
     // A phone cuts the connections of a page that is away, and doesn't always tell it.
     else if (Date.now() - hiddenAt > 5000) batch.event(event.NETWORK)
+    // Whoever comes back may have gone to another time zone.
+    if (!document.hidden && zone !== zoneNow()) batch.numbers(event.ZONE, (zone = zoneNow()))
     tell(event.FOCUSED, document.hidden ? 0 : 1)
     if (!document.hidden) {
       mournGraphics()
@@ -684,4 +762,4 @@ begin().catch((error) => {
 })
 
 // For looking into it by hand and for tests.
-globalThis.rattlegram = { counts, batch, step, texts, get net() { return net }, get pictures() { return pictures }, get hand() { return hand }, get frame() { return frame }, get ground() { return ground }, get painter() { return painter } }
+globalThis.rattlegram = { orders, counts, get files() { return files }, batch, step, texts, get net() { return net }, get pictures() { return pictures }, get hand() { return hand }, get frame() { return frame }, get ground() { return ground }, get painter() { return painter } }

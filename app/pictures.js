@@ -181,6 +181,40 @@ export class Pictures {
     this.ready(id, bitmap !== null)
   }
 
+  /// What lies behind the messages, made by an engine from a `command::WALL` after its number.
+  async wall(id, body) {
+    const head = new DataView(body.buffer, body.byteOffset, 8)
+    const [width, height] = [head.getUint32(0, true), head.getUint32(4, true)]
+    const order = ++this.last
+    this.orders.set(id, order)
+    const pixels = await this.#made(body)
+    // It may have been let go of, or ordered anew.
+    if (this.orders.get(id) !== order) return
+    this.orders.delete(id)
+    const isGood = pixels?.length === width * height * 4 && width * height > 0
+    if (isGood) {
+      const picture = { source: null, sw: width, sh: height, wide: width, version: 1 }
+      if (this.isRaw) {
+        picture.pixels = pixels
+      } else {
+        picture.source = newCanvas(width, height)
+        picture.source.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0)
+      }
+      this.#keep(id, picture)
+    }
+    this.ready(id, isGood)
+  }
+
+  async #made(body) {
+    const here = () => this.engine.taken(this.engine.words.wall_make(this.engine.give(body)))
+    if (!this.player) return here()
+    const asked = ++this.last
+    const made = new Promise((done) => this.photos.set(asked, done))
+    this.player.postMessage({ order: "wall", asked, body })
+    // Nothing comes from a thread that is no more.
+    return (await made) ?? here()
+  }
+
   #openDrawing(id, width, height, bytes, isStill, isOnce) {
     if (this.player) {
       const order = ++this.last

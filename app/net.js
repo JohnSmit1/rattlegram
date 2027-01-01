@@ -137,6 +137,20 @@ export class Pretend {
     this.deliver(engine.taken(engine.words.demo_say(length, BigInt(chat), BigInt(from), Date.now())))
   }
 
+  talk() {
+    this.deliver(this.engine.taken(this.engine.words.demo_talk(Date.now())))
+  }
+
+  /// The other side of a secret chat: see `demo_secret`.
+  secret(what) {
+    this.deliver(this.engine.taken(this.engine.words.demo_secret(what, Date.now())))
+  }
+
+  /// The other side of a call: see `demo_phone`.
+  phone(what) {
+    this.deliver(this.engine.taken(this.engine.words.demo_phone(what, Date.now())))
+  }
+
   disconnect(connection) {
     const number = this.lines.get(connection)
     if (!number) return

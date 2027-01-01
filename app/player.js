@@ -1,4 +1,5 @@
-// Draws the frames of moving stickers and emoji and opens photos in a thread of its own, so that a finger never waits for them.
+// Draws the frames of moving stickers and emoji, opens photos and makes what lies behind the messages in a thread of its own,
+// so that a finger never waits for them.
 // It has an engine of its own too, of which it uses this part alone. pictures.js asks, a frame at a time for each.
 
 import { Engine } from "./engine.js"
@@ -20,6 +21,11 @@ const orders = {
   },
   close({ drawing }) {
     engine.words.drawing_close(drawing)
+  },
+  /// What lies behind the messages.
+  wall({ asked, body }) {
+    const pixels = engine.taken(engine.words.wall_make(engine.give(body)))
+    postMessage({ asked, photo: pixels }, [pixels.buffer])
   },
 }
 

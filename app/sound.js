@@ -8,6 +8,9 @@ const RATE = 48000
 
 const ENDED = 0, PLAYING = 1, PAUSED = 2, FAILED = 3
 
+// What is looked at of music: so many samples at that rate, as `bands_of` wants them, and of no larger file than that.
+const HEARD = 512, HEARD_RATE = 16000, MOST_HEARD = 24 << 20
+
 /// What kind of file it is, by its first bytes.
 function kindOf(bytes) {
   const head = String.fromCharCode(...bytes.subarray(0, 12))
@@ -122,6 +125,47 @@ export class Sound {
     player.pause()
     player.removeAttribute("src")
     URL.revokeObjectURL(this.address)
+  }
+
+  /// The page of music is seen, whose sand leaps by what is heard: about thirty times a second that is told in its parts.
+  watch(isWatched) {
+    clearInterval(this.telling)
+    this.telling = isWatched ? setInterval(() => this.#tellBands(), 33) : 0
+    if (!isWatched) this.heard = null
+  }
+
+  #tellBands() {
+    const { player, key, engine } = this
+    if (!player || player.paused || document.hidden) return
+    if (this.heard?.key !== key) return void this.#hear(key)
+    const { samples } = this.heard
+    if (!samples) return
+    const from = Math.max(0, Math.round(player.currentTime * HEARD_RATE) - (HEARD >> 1))
+    const piece = samples.slice(from, from + HEARD)
+    const bands = engine.taken(engine.words.bands_of(engine.give(new Uint8Array(piece.buffer))))
+    this.batch.event(event.SOUND_BANDS, (out) => out.u64(key).raw(bands))
+    this.kick()
+  }
+
+  /// The file's own sound, thin enough to be kept while it is looked at. The player itself isn't touched, since one that goes through
+  /// here would fall silent on an iPhone as soon as the page is put away.
+  async #hear(key) {
+    const heard = (this.heard = { key, samples: null })
+    const file = this.files.get(key)
+    if (!file?.isWhole || file.bytes.length > MOST_HEARD || !globalThis.OfflineAudioContext) return
+    try {
+      const sound = await new OfflineAudioContext(1, 1, HEARD_RATE).decodeAudioData(file.bytes.slice().buffer)
+      if (this.heard !== heard) return
+      const samples = sound.getChannelData(0)
+      for (let side = 1; side < sound.numberOfChannels; side++) {
+        const other = sound.getChannelData(side)
+        for (let i = 0; i < samples.length; i++) samples[i] += other[i]
+      }
+      if (sound.numberOfChannels > 1) for (let i = 0; i < samples.length; i++) samples[i] /= sound.numberOfChannels
+      heard.samples = samples
+    } catch {
+      // What can't be read is heard all the same, and the sand lies still.
+    }
   }
 
   forget(key) {
