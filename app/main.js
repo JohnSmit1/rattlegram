@@ -288,13 +288,18 @@ const orders = {
   },
   [command.WARM]: (r) => painter.warm?.(new Uint32Array(r.rest().slice().buffer)),
   [command.HALT]: () => (hand.fling = null),
+  [command.SCROLLS]: () => hand.scrolls(),
+  [command.TWO_FINGERS]: (r) => (hand.two = r.u32() !== 0),
   [command.GRAB]: (r) => (hand.grab = [r.u32(), r.u32()]),
+  [command.RING]: (r) => (hand.ring = [r.i32(), r.i32(), r.i32(), r.i32()]),
   [command.PRESS]: (r) => {
     const place = () => (r.bytes.length - r.at >= 16 ? [r.i32(), r.i32(), r.i32(), r.i32()] : [0, 0, 0, 0])
     hand.press = place()
     hand.pressToo = place()
   },
   [command.KEYS]: (r) => hand.setKeys(r.u32()),
+  // A page can't move the system's keyboard with the finger.
+  [command.KEYS_LOAD]: () => {},
   [command.BEFORE]: (r) => hand.setBefore(r.restText()),
   [command.CARET]: (r) => hand.setCaret(r.i32(), r.i32(), r.i32()),
   [command.FILE_PART]: (r) => files.part(r.u64(), r.size(), r.u32() !== 0, r.text(), r.rest()),
@@ -693,11 +698,36 @@ function listen() {
   })
   addEventListener("focus", () => tell(event.FOCUSED, 1))
   addEventListener("blur", () => document.hidden && tell(event.FOCUSED, 0))
-  addEventListener("online", () => batch.event(event.NETWORK) ?? step())
+  addEventListener("online", () => {
+    // The sort isn't known to a page: as over a wire.
+    batch.event(event.NETWORK, (out) => out.u32(0))
+    step()
+  })
+  addEventListener("offline", () => {
+    batch.event(event.NETWORK, (out) => out.u32(2))
+    step()
+  })
   for (const kind of ["pointerdown", "touchend", "keydown"]) addEventListener(kind, () => sound.wake(), { capture: true, passive: true })
   const theme = () => tell(event.THEME, matchMedia("(prefers-color-scheme: dark)").matches ? 1 : 0, matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 0, 0)
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme)
   matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", theme)
+  // How large the system's text is: an iPhone has a font that is of that size, and elsewhere a browser has a size of its own for it.
+  let seen = ""
+  const seeing = () => {
+    const probe = document.createElement("span")
+    probe.style.cssText = "position: absolute; visibility: hidden; font: -apple-system-body"
+    document.body.append(probe)
+    const size = Number.parseFloat(getComputedStyle(probe).fontSize) || 16
+    probe.remove()
+    const points = Number(wanted.get("letters")) || Math.round(CSS.supports("font", "-apple-system-body") ? size : (size * 17) / 16)
+    const flags = matchMedia("(prefers-contrast: more)").matches ? 2 : 0
+    if (seen === (seen = `${points} ${flags}`)) return
+    tell(event.SEEING, points, flags)
+  }
+  seeing()
+  addEventListener("focus", seeing)
+  document.addEventListener("visibilitychange", seeing)
+  matchMedia("(prefers-contrast: more)").addEventListener("change", seeing)
   // Android's button to go back, which would else close the client.
   history.replaceState({ here: true }, "")
   history.pushState({ over: true }, "")

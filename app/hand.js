@@ -2,7 +2,7 @@
 
 import { event } from "./wire.js"
 
-const MOVE = 0, DOWN = 1, UP = 2, LEAVE = 3, RIGHT_DOWN = 4, DOUBLE = 5, SLID_UP = 8
+const MOVE = 0, DOWN = 1, UP = 2, LEAVE = 3, RIGHT_DOWN = 4, DOUBLE = 5, SLID_UP = 8, STOPPED = 9
 const SHIFT = 1, CTRL = 2, ALT = 4
 const KEY = { BACK: 8, ENTER: 13, ESCAPE: 27 }
 
@@ -10,9 +10,13 @@ const KEY = { BACK: 8, ENTER: 13, ESCAPE: 27 }
 const SLOP = 8
 /// So far one that has held something goes before it is about what came of that.
 const SLIDES = 12
+/// In points in a millisecond.
+const CREEPS = 0.06
 /// Kinds of keyboards, as core/src/ui/phone.rs has them.
-const NONE = 0, MESSAGE = 1, LINE = 2, NUMBER = 3, CODE = 4, SECRET = 5, MAIL = 6
-const HOLD_MS = 430, DOUBLE_MS = 300, DOUBLE_NEAR = 28
+const NONE = 0, MESSAGE = 1, LINE = 2, NUMBER = 3, CODE = 4, SECRET = 5, MAIL = 6, FIND = 7, LINK = 8, DIGITS = 9, NAME = 10
+/// Added to a kind, for what the return key says.
+const NEXT = 0x100, DONE = 0x200
+const HOLD_MS = 320, DOUBLE_MS = 300, DOUBLE_NEAR = 28
 /// How much of its speed what was thrown keeps after each millisecond, as on an iPhone.
 const KEEPS = 0.998
 /// How what is under a finger moves: see `pan` in core/src/bridge.rs.
@@ -45,6 +49,8 @@ export class Hand {
     this.press = [0, 0, 0, 0]
     // Another such place, of what floats over the page.
     this.pressToo = [0, 0, 0, 0]
+    // A ring where it does the same: its middle, and how far out and in it reaches.
+    this.ring = [0, 0, 0, 0]
     this.#listenTouch()
     this.#listenMouse()
     this.#listenKeys()
@@ -93,7 +99,17 @@ export class Hand {
     const end = (isCancelled) => (e) => {
       e.preventDefault()
       if (this.pinch) {
-        if (e.touches.length < 2) this.pinch = null
+        if (e.touches.length < 2) {
+          if (this.pinch.last) {
+            const [a, b] = this.pinch.last
+            this.#twoFingers(2, a, b)
+            // What they held is let go of where they were.
+            const middle = this.#place({ clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2 })
+            this.#pointer(UP, middle)
+            this.#leave(middle)
+          }
+          this.pinch = null
+        }
         this.touch = null
         return
       }
@@ -107,7 +123,8 @@ export class Hand {
   #touchStart(e) {
     clearTimeout(this.leaving)
     const at = this.#place(e), now = performance.now()
-    const wasFlying = this.fling !== null
+    // What only creeps seems to rest already: a touch there presses what it touches.
+    const wasFlying = this.fling !== null && Math.abs(this.fling.speed) > CREEPS * this.#scale
     this.fling = null
     this.touch = {
       id: e.identifier, start: at, at, kind: wasFlying ? "stopped" : "tap", begun: now,
@@ -115,7 +132,11 @@ export class Hand {
     }
     const touch = this.touch
     const isIn = ([left, top, wide, high]) => at[0] >= left && at[0] < left + wide && at[1] >= top && at[1] < top + high
-    if (!wasFlying && (isIn(this.press) || isIn(this.pressToo))) {
+    const isRound = ([x, y, out, inside]) => {
+      const far = Math.hypot(at[0] - x, at[1] - y)
+      return out > 0 && far <= out && far >= inside
+    }
+    if (!wasFlying && (isIn(this.press) || isIn(this.pressToo) || isRound(this.ring))) {
       touch.kind = "drag"
       this.#pointer(MOVE, at)
       this.#pointer(DOWN, at)
@@ -148,11 +169,15 @@ export class Hand {
     const at = this.#place(e), now = performance.now(), scale = this.#scale
     const [dx, dy] = [at[0] - touch.start[0], at[1] - touch.start[1]]
     if (touch.kind === "tap" || touch.kind === "stopped") {
-      if (Math.hypot(dx, dy) < SLOP * scale) return
+      const way = Math.hypot(dx, dy), aside = Math.abs(dx), along = Math.abs(dy)
+      if (way < SLOP * scale) return
       clearTimeout(touch.light)
       clearTimeout(touch.hold)
       const isGrabbed = touch.start[1] >= this.grab[0] && touch.start[1] < this.grab[1]
-      if (isGrabbed || Math.abs(dx) > Math.abs(dy) * 1.2) {
+      // Nobody can say yet whether it goes to the side or along what scrolls: see ios/src/hand.rs.
+      const isClear = aside > along * 2 || along > aside * 2
+      if (!isGrabbed && !isClear && way < SLOP * 2 * scale) return
+      if (isGrabbed || aside > along * 1.4) {
         touch.kind = "drag"
       } else {
         touch.kind = "scroll"
@@ -175,6 +200,7 @@ export class Hand {
       while (touch.moves.length > 2 && now - touch.moves[0][0] > 90) touch.moves.shift()
       if (by) this.#pan(touch.start, by)
     } else if (touch.kind === "drag" || touch.kind === "slid") {
+      touch.at = at
       this.#pointer(MOVE, at)
       this.say(true)
     }
@@ -211,6 +237,8 @@ export class Hand {
       this.#leave(place)
       return
     } else {
+      // It only stopped what was going, unless it is on what floats over that: the core knows.
+      if (touch.kind === "stopped" && !isCancelled) this.#pointer(STOPPED, touch.start)
       this.#leave(at)
     }
     this.say()
@@ -252,12 +280,31 @@ export class Hand {
     return true
   }
 
+  /// The core has let go of what the finger pulled: it scrolls from where it is now.
+  scrolls() {
+    const { touch } = this
+    if (touch?.kind !== "drag") return
+    touch.kind = "scroll"
+    touch.moves = [[performance.now(), touch.at[1]]]
+  }
+
+  #twoFingers(action, a, b) {
+    this.batch.numbers(event.TWO, action, ...this.#place(a), ...this.#place(b))
+    this.say(true)
+  }
+
   #pinchStart(e) {
+    // Beside one that scrolls a second finger means nothing.
+    if (this.two && this.touch?.kind === "scroll") return
     clearTimeout(this.touch?.light)
     clearTimeout(this.touch?.hold)
     this.touch = null
     this.fling = null
     const [a, b] = e.touches
+    if (this.two) {
+      this.pinch = { last: [a, b] }
+      return this.#twoFingers(0, a, b)
+    }
     this.pinch = { apart: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
   }
 
@@ -265,6 +312,10 @@ export class Hand {
   #pinchMove(e) {
     if (e.touches.length < 2) return
     const [a, b] = e.touches
+    if (this.pinch.last) {
+      this.pinch.last = [a, b]
+      return this.#twoFingers(1, a, b)
+    }
     const apart = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
     const steps = Math.log(apart / this.pinch.apart) * 600
     if (Math.abs(steps) < 6) return
@@ -329,6 +380,13 @@ export class Hand {
     document.body.append(field)
     this.#refill()
     field.addEventListener("input", (e) => this.#typed(e))
+    // The system has a button of its own that puts the keyboard away.
+    field.addEventListener("blur", () => {
+      if (!this.isTold || this.keys === NONE || document.hidden) return
+      this.keys = NONE
+      this.batch.event(event.KEYS_GONE)
+      this.say()
+    })
     field.addEventListener("compositionend", () => {
       this.isComposing = false
       queueMicrotask(() => this.#tidy())
@@ -386,18 +444,19 @@ export class Hand {
   }
 
   /// The core wants the keyboard for a kind of field, or wants it gone. It says so while the finger is still known.
-  setKeys(what) {
+  setKeys(said) {
+    const what = said & 0xff, ends = said & ~0xff
     this.isTold = true
     this.keys = what
     this.before = ""
     if (what === NONE) return this.field.blur()
     // What signs in is no text: nothing mends it, and the browser offers what it knows to be meant.
-    const isText = what === MESSAGE || what === LINE
-    this.field.inputMode = { [NUMBER]: "tel", [CODE]: "numeric", [MAIL]: "email" }[what] ?? "text"
+    const isText = what === MESSAGE || what === LINE, isFind = what === FIND
+    this.field.inputMode = { [NUMBER]: "tel", [CODE]: "numeric", [MAIL]: "email", [LINK]: "url", [DIGITS]: "numeric" }[what] ?? "text"
     this.field.autocomplete = { [NUMBER]: "tel", [CODE]: "one-time-code", [SECRET]: "current-password", [MAIL]: "email" }[what] ?? "off"
-    this.field.autocapitalize = isText ? "sentences" : "none"
+    this.field.autocapitalize = isText ? "sentences" : what === NAME ? "words" : "none"
     this.field.setAttribute("autocorrect", isText ? "on" : "off")
-    this.field.enterKeyHint = what === MESSAGE ? "enter" : "go"
+    this.field.enterKeyHint = what === MESSAGE ? "enter" : isFind ? "search" : { [NEXT]: "next", [DONE]: "done" }[ends] ?? "go"
     this.#refill()
     this.field.focus({ preventScroll: true })
   }
